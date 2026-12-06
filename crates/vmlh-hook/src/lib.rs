@@ -20,7 +20,6 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
 mod child;
-mod font;
 mod gdi_text;
 mod locale_hook;
 mod text_bridge;
@@ -203,12 +202,11 @@ unsafe fn initialize(module: HMODULE) {
     }
     let file_hooks = installed;
     let hook_path = module_path(module);
-    let font_hooks = font::install();
     let text_hooks = gdi_text::install();
     let bridge_hooks = text_bridge::install();
     let locale_hooks = locale_hook::install();
     let child_hook = child::install(&hook_path) as usize;
-    installed += font_hooks + text_hooks + bridge_hooks + locale_hooks + child_hook;
+    installed += text_hooks + bridge_hooks + locale_hooks + child_hook;
     if installed == 0 {
         log("hook_install_failed: no API could be hooked");
         return;
@@ -218,7 +216,7 @@ unsafe fn initialize(module: HMODULE) {
         return;
     }
     log(&format!(
-        "hook_install_ok installed={installed} file={file_hooks} font={font_hooks} text={text_hooks} bridge={bridge_hooks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
+        "hook_install_ok installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
         CONFIG
             .get()
             .map(|config| config.locale.as_str())

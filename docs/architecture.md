@@ -25,7 +25,6 @@ vmware.exe ─► CreateFileW(.../messages/<tag>/vmware.vmsg)
 | 文件/加载器 Hook | 把 `messages/<locale>/*.vmsg` 与资源 DLL 重定向到语言包 |
 | 子进程注入 | 拦截 `CreateProcessW`，向 `vmnetcfg.exe` 注入 Hook 并补充 `--locale` |
 | locale Hook | 修正 `vmnetcfg.exe` 的 `Msg_SetLocale` / `Locale_GetUserLanguage` 行为 |
-| 字体 Hook | `CreateFont*` 将 shell 对话框字体替换为 CJK 字体 |
 | GDI 文本 Hook | 绘制 CJK 文本时临时选择 CJK 字体并应用文本桥 |
 | 文本桥 | 对资源/硬编码界面在 `SetWindowText`、`DrawText`、`TextOut` 边界替换原文 |
 

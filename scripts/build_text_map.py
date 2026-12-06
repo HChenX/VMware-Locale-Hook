@@ -11,7 +11,75 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
+
+JA_OVERRIDES = {
+    "zh_CN": {
+        "参照(&R)...": "浏览(&R)...",
+        "参照(&R)…": "浏览(&R)...",
+        "参照(&B)...": "浏览(&B)...",
+        "参照(&B)…": "浏览(&B)...",
+        "標準(&T) (推奨)": "标准",
+        "標準(&T)": "标准",
+        "カスタム(&U)": "自定义",
+        "カスタム(&C) (上級)": "自定义",
+        "カスタム(&C)": "自定义",
+        "インストーラ ディスク(&D)：": "安装光盘",
+        "インストーラ ディスク イメージ ファイル(&M) (iso)：": "安装光盘映像文件",
+        "Referenced Network Files:": "引用的网络文件：",
+    },
+    "zh_TW": {
+        "参照(&R)...": "瀏覽(&R)...",
+        "参照(&R)…": "瀏覽(&R)...",
+        "参照(&B)...": "瀏覽(&B)...",
+        "参照(&B)…": "瀏覽(&B)...",
+        "標準(&T) (推奨)": "標準",
+        "標準(&T)": "標準",
+        "カスタム(&U)": "自訂",
+        "カスタム(&C) (上級)": "自訂",
+        "カスタム(&C)": "自訂",
+        "インストーラ ディスク(&D)：": "安裝光碟",
+        "インストーラ ディスク イメージ ファイル(&M) (iso)：": "安裝光碟映像檔案",
+        "Referenced Network Files:": "參照的網路檔案：",
+    },
+}
+
+TERMS = {
+    "zh_CN": [("来宾", "客户机"), ("安装盘", "安装光盘")],
+    "zh_TW": [("來賓", "客體"), ("訪客", "客體"), ("安裝盤", "安裝光碟")],
+}
+
+
+def fix_target(source: str, target: str, locale: str) -> str:
+    if source in JA_OVERRIDES[locale]:
+        return JA_OVERRIDES[locale][source]
+    for old, new in TERMS[locale]:
+        target = target.replace(old, new)
+    match = re.search(r"\(&([A-Za-z0-9])\)", source)
+    if not match:
+        return target
+    letter = re.escape(match.group(1))
+    patterns = [
+        re.compile(r"\(&" + letter + r"\)", re.IGNORECASE),
+        re.compile(r"（" + letter + r"）", re.IGNORECASE),
+        re.compile(r"\(" + letter + r"\)", re.IGNORECASE),
+    ]
+    if sum(len(pattern.findall(target)) for pattern in patterns) < 2:
+        return target
+    for pattern in patterns:
+        target = pattern.sub("", target)
+    target = target.strip()
+    suffix = f"(&{match.group(1)})"
+    for index, char in enumerate(target):
+        if char in "：:":
+            return target[:index].rstrip() + suffix + target[index:]
+    for marker in ("...", "…"):
+        index = target.find(marker)
+        if index >= 0:
+            return target[:index].rstrip() + suffix + target[index:]
+    return target + suffix
+
 
 JAPANESE_MANUAL = {
     "zh_CN": {
@@ -65,6 +133,7 @@ MANUAL = {
         "NAT Settings...": "NAT 设置...",
         "DHCP Settings...": "DHCP 设置...",
         "Apply": "应用",
+        "Workstation 25H2 or later": "Workstation 25H2 或更高版本",
     },
     "zh_TW": {
         "Workspace": "工作區",
@@ -90,6 +159,7 @@ MANUAL = {
         "NAT Settings...": "NAT 設定...",
         "DHCP Settings...": "DHCP 設定...",
         "Apply": "套用",
+        "Workstation 25H2 or later": "Workstation 25H2 或更新版本",
     },
 }
 
@@ -134,6 +204,11 @@ def main() -> int:
 
     for source, target in MANUAL[args.locale].items():
         mapping.setdefault(source, target)
+
+    mapping = {
+        source: fix_target(source, target, args.locale)
+        for source, target in mapping.items()
+    }
 
     # Variants that owner-drawn controls may use.
     for source, target in list(mapping.items()):

@@ -128,6 +128,25 @@ pub fn translate(text: &str) -> Option<String> {
             }
         }
     }
+    let traditional = crate::configured_locale()
+        .map(|locale| locale.eq_ignore_ascii_case("zh_TW"))
+        .unwrap_or(false);
+    let replacements: &[(&str, &str)] = if traditional {
+        &[
+            ("Workstation 25H2 or later", "Workstation 25H2 或更新版本"),
+            ("Fusion 25H2 or later", "Fusion 25H2 或更新版本"),
+        ]
+    } else {
+        &[
+            ("Workstation 25H2 or later", "Workstation 25H2 或更高版本"),
+            ("Fusion 25H2 or later", "Fusion 25H2 或更高版本"),
+        ]
+    };
+    for (source, target) in replacements {
+        if text.contains(source) {
+            return Some(text.replace(source, target));
+        }
+    }
     None
 }
 
