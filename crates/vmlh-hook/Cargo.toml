@@ -1,0 +1,16 @@
+[package]
+name = "vmlh-hook"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "vmlh_hook"
+crate-type = ["cdylib"]
+
+[dependencies]
+minhook.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vmlh-core = { path = "../vmlh-core" }
+windows-sys.workspace = true

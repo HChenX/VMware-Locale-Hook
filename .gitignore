@@ -1,0 +1,24 @@
+# Build outputs
+/target/
+/build/
+/dist/
+
+# Local runtime data
+/.vmlh/
+/reference.json
+/hook.json
+/vmlh-hook.json
+/launcher-trace.txt
+
+# Logs and caches
+*.log
+*.tmp
+mt-cache*.json
+__pycache__/
+*.pyc
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

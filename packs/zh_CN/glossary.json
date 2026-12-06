@@ -1,0 +1,52 @@
+{
+  "terms": [
+    {
+      "source": "virtual machine",
+      "target": "虚拟机"
+    },
+    {
+      "source": "host",
+      "target": "主机"
+    },
+    {
+      "source": "guest",
+      "target": "客户机"
+    },
+    {
+      "source": "snapshot",
+      "target": "快照"
+    },
+    {
+      "source": "datastore",
+      "target": "数据存储"
+    },
+    {
+      "source": "inventory",
+      "target": "清单"
+    },
+    {
+      "source": "shared virtual machine",
+      "target": "共享虚拟机"
+    },
+    {
+      "source": "virtual network",
+      "target": "虚拟网络"
+    },
+    {
+      "source": "hardware version",
+      "target": "硬件版本"
+    },
+    {
+      "source": "VMware Tools",
+      "target": "VMware Tools"
+    },
+    {
+      "source": "vSphere",
+      "target": "vSphere"
+    },
+    {
+      "source": "ESXi",
+      "target": "ESXi"
+    }
+  ]
+}

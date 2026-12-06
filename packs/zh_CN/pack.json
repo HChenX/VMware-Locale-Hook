@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "zh_CN",
+  "locale": "zh_CN",
+  "aliases": [
+    "zh-CN",
+    "zh-Hans"
+  ],
+  "displayName": "简体中文",
+  "englishName": "Simplified Chinese",
+  "version": "1.0.0",
+  "requires": {
+    "product": "",
+    "min": "17.0.0",
+    "max": ""
+  },
+  "extends": [],
+  "priority": 100,
+  "sourceLanguage": "en",
+  "catalog": "vmware.vmsg",
+  "resources": {},
+  "license": "CC-BY-SA-4.0",
+  "authors": [
+    "VMLH contributors"
+  ],
+  "notes": "Machine translation with terminology glossary; human review welcome."
+}

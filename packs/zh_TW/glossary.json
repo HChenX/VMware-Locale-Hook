@@ -1,0 +1,52 @@
+{
+  "terms": [
+    {
+      "source": "virtual machine",
+      "target": "虛擬機器"
+    },
+    {
+      "source": "host",
+      "target": "主機"
+    },
+    {
+      "source": "guest",
+      "target": "客體"
+    },
+    {
+      "source": "snapshot",
+      "target": "快照"
+    },
+    {
+      "source": "datastore",
+      "target": "資料存放區"
+    },
+    {
+      "source": "inventory",
+      "target": "詳細目錄"
+    },
+    {
+      "source": "shared virtual machine",
+      "target": "共用虛擬機器"
+    },
+    {
+      "source": "virtual network",
+      "target": "虛擬網路"
+    },
+    {
+      "source": "hardware version",
+      "target": "硬體版本"
+    },
+    {
+      "source": "preferences",
+      "target": "偏好設定"
+    },
+    {
+      "source": "library",
+      "target": "資源庫"
+    },
+    {
+      "source": "VMware Tools",
+      "target": "VMware Tools"
+    }
+  ]
+}

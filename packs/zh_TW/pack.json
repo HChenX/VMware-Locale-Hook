@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "zh_TW",
+  "locale": "zh_TW",
+  "aliases": [
+    "zh-TW",
+    "zh-Hant"
+  ],
+  "displayName": "繁體中文",
+  "englishName": "Traditional Chinese",
+  "version": "1.0.0",
+  "requires": {
+    "product": "",
+    "min": "17.0.0",
+    "max": ""
+  },
+  "extends": [],
+  "priority": 100,
+  "sourceLanguage": "en",
+  "catalog": "vmware.vmsg",
+  "resources": {},
+  "license": "CC-BY-SA-4.0",
+  "authors": [
+    "VMLH contributors"
+  ],
+  "notes": "Converted from the Simplified Chinese seed with Taiwan terminology; review welcome."
+}

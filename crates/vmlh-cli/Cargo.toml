@@ -1,0 +1,18 @@
+[package]
+name = "vmlh-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vmlh"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vmlh-core = { path = "../vmlh-core" }
+vmlh-launcher = { path = "../vmlh-launcher" }
+windows-sys.workspace = true

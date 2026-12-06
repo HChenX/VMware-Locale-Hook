@@ -1,0 +1,411 @@
+#![cfg(windows)]
+
+use std::collections::BTreeMap;
+use std::ffi::{c_void, OsStr};
+use std::fs::{File, OpenOptions};
+use std::io::Write as _;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use minhook::MinHook;
+use serde::Deserialize;
+use vmlh_core::paths::{plan_redirect, HookConfig, Redirect};
+
+use windows_sys::Win32::Foundation::{HANDLE, HMODULE};
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES};
+use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+
+type CreateFileWFn = unsafe extern "system" fn(
+    *const u16,
+    u32,
+    u32,
+    *const SECURITY_ATTRIBUTES,
+    u32,
+    u32,
+    HANDLE,
+) -> HANDLE;
+type GetFileAttributesWFn = unsafe extern "system" fn(*const u16) -> u32;
+type LoadLibraryExWFn = unsafe extern "system" fn(*const u16, HANDLE, u32) -> HMODULE;
+
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const FILE_WRITE_DATA: u32 = 0x0000_0002;
+const FILE_APPEND_DATA: u32 = 0x0000_0004;
+const DELETE_ACCESS: u32 = 0x0001_0000;
+const CREATE_ALWAYS: u32 = 2;
+const TRUNCATE_EXISTING: u32 = 5;
+const DLL_PROCESS_ATTACH: u32 = 1;
+const MAX_PATH_CHARS: usize = 32768;
+
+static CONFIG: OnceLock<HookConfig> = OnceLock::new();
+static LOG: OnceLock<Mutex<File>> = OnceLock::new();
+static ORIGINAL_CREATE_FILE: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL_GET_ATTRIBUTES: AtomicUsize = AtomicUsize::new(0);
+static ORIGINAL_LOAD_LIBRARY: AtomicUsize = AtomicUsize::new(0);
+static LOG_DIRECTORY: OnceLock<String> = OnceLock::new();
+
+/// # Safety
+/// Called by the Windows loader with a valid module handle.
+#[no_mangle]
+pub unsafe extern "system" fn DllMain(
+    _module: HMODULE,
+    reason: u32,
+    _reserved: *mut c_void,
+) -> i32 {
+    if reason == DLL_PROCESS_ATTACH {
+        let _ = std::panic::catch_unwind(|| unsafe {
+            initialize(_module);
+        });
+    }
+    1
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SidecarConfig {
+    locale: String,
+    catalog: String,
+    #[serde(default)]
+    pack_dir: String,
+    #[serde(default)]
+    log_dir: String,
+    #[serde(default)]
+    resources: BTreeMap<String, String>,
+}
+
+fn config_from_environment() -> Option<(HookConfig, String)> {
+    let catalog = std::env::var_os("VMLH_CATALOG").map(PathBuf::from)?;
+    if !catalog.is_file() {
+        return None;
+    }
+    let mut resources = BTreeMap::new();
+    for (kind, variable) in [("vmui", "VMLH_RES_VMUI"), ("vmappsdk", "VMLH_RES_VMAPPSDK")] {
+        if let Some(path) = std::env::var_os(variable) {
+            let path = PathBuf::from(path);
+            if path.is_file() {
+                resources.insert(kind.to_string(), path.display().to_string());
+            }
+        }
+    }
+    let config = HookConfig {
+        locale: std::env::var("VMLH_LOCALE").unwrap_or_default(),
+        catalog: catalog.display().to_string(),
+        pack_dir: std::env::var("VMLH_PACK_DIR").unwrap_or_default(),
+        force_catalog: std::env::var("VMLH_FORCE_CATALOG").ok().as_deref() != Some("0"),
+        resources,
+    };
+    Some((config, std::env::var("VMLH_LOG_DIR").unwrap_or_default()))
+}
+
+unsafe fn config_from_sidecar(module: HMODULE) -> Option<(HookConfig, String)> {
+    let mut buffer = vec![0u16; 32768];
+    let length = GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) as usize;
+    if length == 0 {
+        return None;
+    }
+    let module_path = PathBuf::from(String::from_utf16_lossy(&buffer[..length]));
+    let mut candidates = Vec::new();
+    candidates.push(module_path.with_file_name("vmlh-hook.json"));
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(local)
+                .join("VMwareLocaleHook")
+                .join("hook.json"),
+        );
+    }
+    let parsed: SidecarConfig = candidates
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
+    let catalog = PathBuf::from(&parsed.catalog);
+    if !catalog.is_file() {
+        return None;
+    }
+    let resources = parsed
+        .resources
+        .into_iter()
+        .filter(|(_, path)| Path::new(path).is_file())
+        .collect();
+    let config = HookConfig {
+        locale: parsed.locale,
+        catalog: catalog.display().to_string(),
+        pack_dir: parsed.pack_dir,
+        force_catalog: true,
+        resources,
+    };
+    Some((config, parsed.log_dir))
+}
+
+unsafe fn initialize(module: HMODULE) {
+    let env_abi = std::env::var("VMLH_HOOK_ABI").ok();
+    let (config, log_directory) = if env_abi.as_deref() == Some("1") {
+        match config_from_environment() {
+            Some(value) => value,
+            None => return,
+        }
+    } else {
+        match config_from_sidecar(module) {
+            Some(value) => value,
+            None => return,
+        }
+    };
+    let _ = LOG_DIRECTORY.set(log_directory);
+    let _ = CONFIG.set(config);
+
+    let mut installed = 0usize;
+    for module in ["kernelbase.dll", "kernel32.dll"] {
+        if ORIGINAL_CREATE_FILE.load(Ordering::Relaxed) == 0 {
+            if let Ok(original) =
+                MinHook::create_hook_api(module, "CreateFileW", create_file_w as *mut c_void)
+            {
+                ORIGINAL_CREATE_FILE.store(original as usize, Ordering::Relaxed);
+                installed += 1;
+            }
+        }
+        if ORIGINAL_GET_ATTRIBUTES.load(Ordering::Relaxed) == 0 {
+            if let Ok(original) = MinHook::create_hook_api(
+                module,
+                "GetFileAttributesW",
+                get_file_attributes_w as *mut c_void,
+            ) {
+                ORIGINAL_GET_ATTRIBUTES.store(original as usize, Ordering::Relaxed);
+                installed += 1;
+            }
+        }
+        if ORIGINAL_LOAD_LIBRARY.load(Ordering::Relaxed) == 0 {
+            if let Ok(original) =
+                MinHook::create_hook_api(module, "LoadLibraryExW", load_library_ex_w as *mut c_void)
+            {
+                ORIGINAL_LOAD_LIBRARY.store(original as usize, Ordering::Relaxed);
+                installed += 1;
+            }
+        }
+        if installed >= 3 {
+            break;
+        }
+    }
+    if installed == 0 {
+        log("hook_install_failed: no API could be hooked");
+        return;
+    }
+    if MinHook::enable_all_hooks().is_err() {
+        log("hook_enable_failed");
+        return;
+    }
+    log(&format!(
+        "hook_install_ok installed={installed} locale={} catalog={}",
+        CONFIG
+            .get()
+            .map(|config| config.locale.as_str())
+            .unwrap_or(""),
+        CONFIG
+            .get()
+            .map(|config| config.catalog.as_str())
+            .unwrap_or("")
+    ));
+}
+
+unsafe fn call_original_create_file(
+    path: *const u16,
+    access: u32,
+    share: u32,
+    attributes: *const SECURITY_ATTRIBUTES,
+    disposition: u32,
+    flags: u32,
+    template: HANDLE,
+) -> HANDLE {
+    let address = ORIGINAL_CREATE_FILE.load(Ordering::Relaxed);
+    if address == 0 {
+        return 0usize as HANDLE;
+    }
+    let call: CreateFileWFn = std::mem::transmute(address);
+    call(
+        path,
+        access,
+        share,
+        attributes,
+        disposition,
+        flags,
+        template,
+    )
+}
+
+unsafe extern "system" fn create_file_w(
+    path: *const u16,
+    access: u32,
+    share: u32,
+    attributes: *const SECURITY_ATTRIBUTES,
+    disposition: u32,
+    flags: u32,
+    template: HANDLE,
+) -> HANDLE {
+    if access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE_ACCESS) != 0
+        || disposition == CREATE_ALWAYS
+        || disposition == TRUNCATE_EXISTING
+    {
+        return call_original_create_file(
+            path,
+            access,
+            share,
+            attributes,
+            disposition,
+            flags,
+            template,
+        );
+    }
+    if let Some(target) = redirect_target(path) {
+        let wide = wide_nul(&target);
+        log(&format!(
+            "redirect_create_file from={} to={}",
+            wide_string(path),
+            target
+        ));
+        return call_original_create_file(
+            wide.as_ptr(),
+            access,
+            share,
+            attributes,
+            disposition,
+            flags,
+            template,
+        );
+    }
+    let seen = wide_string(path);
+    if seen.to_ascii_lowercase().contains("\\messages\\") {
+        log(&format!(
+            "seen_messages path={seen} access=0x{access:08X} disposition={disposition}"
+        ));
+    }
+    call_original_create_file(
+        path,
+        access,
+        share,
+        attributes,
+        disposition,
+        flags,
+        template,
+    )
+}
+
+unsafe fn call_original_get_attributes(path: *const u16) -> u32 {
+    let address = ORIGINAL_GET_ATTRIBUTES.load(Ordering::Relaxed);
+    if address == 0 {
+        return INVALID_FILE_ATTRIBUTES;
+    }
+    let call: GetFileAttributesWFn = std::mem::transmute(address);
+    call(path)
+}
+
+unsafe extern "system" fn get_file_attributes_w(path: *const u16) -> u32 {
+    if let Some(target) = redirect_target(path) {
+        let wide = wide_nul(&target);
+        return call_original_get_attributes(wide.as_ptr());
+    }
+    if is_locale_directory(path) {
+        return FILE_ATTRIBUTE_DIRECTORY;
+    }
+    call_original_get_attributes(path)
+}
+
+unsafe fn call_original_load_library(path: *const u16, file: HANDLE, flags: u32) -> HMODULE {
+    let address = ORIGINAL_LOAD_LIBRARY.load(Ordering::Relaxed);
+    if address == 0 {
+        return 0usize as HMODULE;
+    }
+    let call: LoadLibraryExWFn = std::mem::transmute(address);
+    call(path, file, flags)
+}
+
+unsafe extern "system" fn load_library_ex_w(path: *const u16, file: HANDLE, flags: u32) -> HMODULE {
+    if let Some(target) = redirect_target(path) {
+        let wide = wide_nul(&target);
+        log(&format!(
+            "redirect_load_library from={} to={}",
+            wide_string(path),
+            target
+        ));
+        return call_original_load_library(wide.as_ptr(), file, flags);
+    }
+    call_original_load_library(path, file, flags)
+}
+
+unsafe fn redirect_target(path: *const u16) -> Option<String> {
+    let config = CONFIG.get()?;
+    let text = wide_string(path);
+    match plan_redirect(&text, config)? {
+        Redirect::Catalog => Some(config.catalog.clone()),
+        Redirect::Resource(kind) => config.resources.get(&kind).cloned(),
+    }
+}
+
+unsafe fn is_locale_directory(path: *const u16) -> bool {
+    let Some(config) = CONFIG.get() else {
+        return false;
+    };
+    let text = wide_string(path);
+    let lower = text.to_ascii_lowercase();
+    let marker = "\\messages\\";
+    let Some(index) = lower.rfind(marker) else {
+        return false;
+    };
+    let rest = &text[index + marker.len()..];
+    !rest.is_empty() && !rest.contains('\\') && rest.eq_ignore_ascii_case(&config.locale)
+}
+
+unsafe fn wide_string(pointer: *const u16) -> String {
+    if pointer.is_null() {
+        return String::new();
+    }
+    let mut length = 0usize;
+    while length < MAX_PATH_CHARS {
+        if *pointer.add(length) == 0 {
+            break;
+        }
+        length += 1;
+    }
+    String::from_utf16_lossy(std::slice::from_raw_parts(pointer, length))
+}
+
+fn wide_nul(value: &str) -> Vec<u16> {
+    OsStr::new(value)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn log_file() -> Option<&'static Mutex<File>> {
+    if let Some(file) = LOG.get() {
+        return Some(file);
+    }
+    let directory = LOG_DIRECTORY
+        .get()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)?;
+    std::fs::create_dir_all(&directory).ok()?;
+    let name = format!("hook-{}.jsonl", unsafe { GetCurrentProcessId() });
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(directory.join(name))
+        .ok()?;
+    let _ = LOG.set(Mutex::new(file));
+    LOG.get()
+}
+
+fn log(message: &str) {
+    let Some(file) = log_file() else {
+        return;
+    };
+    if let Ok(mut file) = file.lock() {
+        let escaped = message.replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = writeln!(
+            file,
+            "{{\"pid\":{},\"message\":\"{}\"}}",
+            unsafe { GetCurrentProcessId() },
+            escaped
+        );
+    }
+}

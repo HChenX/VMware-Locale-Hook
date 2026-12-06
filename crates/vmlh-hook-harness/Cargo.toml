@@ -1,0 +1,12 @@
+[package]
+name = "vmlh-hook-harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vmlh-hook-harness"
+path = "src/main.rs"
+
+[dependencies]
+windows-sys.workspace = true
