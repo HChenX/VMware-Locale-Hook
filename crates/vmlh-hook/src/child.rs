@@ -4,8 +4,9 @@
 //! catalog. The parent process is hooked, so it can seed the child with the
 //! same hook before the child builds its UI.
 
-use std::ffi::{c_void, OsStr};
-use std::os::windows::ffi::OsStrExt;
+use std::ffi::c_void;
+
+use crate::font_util::wide_nul;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -145,12 +146,12 @@ fn wants_injection(target: &str) -> bool {
 
 fn target_name(application: *const u16, command_line: *const u16) -> String {
     if !application.is_null() {
-        return unsafe { crate::wide_string(application) };
+        return crate::wide_string(application);
     }
     if command_line.is_null() {
         return String::new();
     }
-    let line = unsafe { crate::wide_string(command_line) };
+    let line = crate::wide_string(command_line);
     parse_command_line_exe(&line)
 }
 
@@ -252,11 +253,4 @@ unsafe fn inject_open_process(process: HANDLE, dll: &Path) -> Result<(), String>
         return Err("LoadLibraryW returned null".to_string());
     }
     Ok(())
-}
-
-fn wide_nul(value: &str) -> Vec<u16> {
-    OsStr::new(value)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
 }

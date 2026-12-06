@@ -6,6 +6,7 @@
 //! hook callback: callers arm a one-shot timer so the dialog has finished its
 //! own initialisation first.
 
+use crate::font_util::contains_cjk;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     DrawTextW, GetDC, GetTextExtentPoint32W, MapWindowPoints, ReleaseDC, SelectObject,
@@ -75,11 +76,7 @@ pub unsafe fn fit_control(window: HWND) {
     let class_length = GetClassNameW(window, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
     let class = String::from_utf16_lossy(&class_buffer[..class_length.max(0) as usize]);
     let lower = class.to_ascii_lowercase();
-    if lower != "static"
-        && lower != "button"
-        && lower != "syslink"
-        && lower != "vmwarestaticlink"
-    {
+    if lower != "static" && lower != "button" && lower != "syslink" && lower != "vmwarestaticlink" {
         return;
     }
     let style = GetWindowLongW(window, GWL_STYLE);
@@ -124,7 +121,7 @@ pub unsafe fn fit_control(window: HWND) {
     if width <= 0 || height <= 0 {
         return;
     }
-    let padding = margin_for(window, &lower, style);
+    let padding = margin_for(&lower, style);
     let desired = size.cx + padding;
     let parent = GetParent(window);
     if parent.is_null() {
@@ -145,7 +142,11 @@ pub unsafe fn fit_control(window: HWND) {
     // height, so a translated paragraph is clipped vertically.  Grow the
     // control to the wrapped height at its existing width.
     if lower == "vmwarestaticlink" && width > 40 {
-        let target_width = width.min(available.max(width));
+        let target_width = if available > 40 {
+            width.min(available)
+        } else {
+            width
+        };
         if let Some(wrapped) = wrapped_height(window, font, text, target_width) {
             if wrapped > height + 2 {
                 SetWindowPos(
@@ -194,7 +195,7 @@ pub unsafe fn fit_control(window: HWND) {
     // Right-aligned controls (wizard/button rows) must grow to the left.
     let right_gap = client.right - (origin.x + width);
     let left_limit = origin.x + width - 4;
-    if right_gap >= 0 && right_gap < 16 && left_limit > width + 4 {
+    if (0..16).contains(&right_gap) && left_limit > width + 4 {
         let target = desired.min(left_limit).max(width + 4);
         if target > width + 4 {
             let new_x = origin.x + width - target;
@@ -242,13 +243,7 @@ unsafe fn wrapped_height(
         right: width,
         bottom: 0,
     };
-    let height = DrawTextW(
-        dc,
-        text.as_ptr(),
-        -1,
-        &mut rect,
-        DT_CALCRECT | DT_WORDBREAK,
-    );
+    let height = DrawTextW(dc, text.as_ptr(), -1, &mut rect, DT_CALCRECT | DT_WORDBREAK);
     SelectObject(dc, previous);
     ReleaseDC(window, dc);
     if height > 0 {
@@ -258,7 +253,7 @@ unsafe fn wrapped_height(
     }
 }
 
-fn margin_for(window: HWND, class: &str, style: i32) -> i32 {
+fn margin_for(class: &str, style: i32) -> i32 {
     if class == "button" {
         let kind = style & BS_TYPEMASK;
         return match kind {
@@ -270,15 +265,5 @@ fn margin_for(window: HWND, class: &str, style: i32) -> i32 {
     if class == "static" {
         return 6;
     }
-    let _ = window;
     8
-}
-
-fn contains_cjk(text: &[u16]) -> bool {
-    text.iter().any(|value| {
-        matches!(
-            *value,
-            0x3400..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF
-        )
-    })
 }

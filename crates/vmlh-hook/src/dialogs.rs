@@ -19,8 +19,7 @@ thread_local! {
 
 static ORIGINAL_MESSAGE_BOX_W: AtomicUsize = AtomicUsize::new(0);
 
-type MessageBoxWFn =
-    unsafe extern "system" fn(*mut c_void, *const u16, *const u16, u32) -> i32;
+type MessageBoxWFn = unsafe extern "system" fn(*mut c_void, *const u16, *const u16, u32) -> i32;
 
 pub unsafe fn install() -> usize {
     if ORIGINAL_MESSAGE_BOX_W.load(Ordering::Relaxed) != 0 {

@@ -97,8 +97,7 @@ python scripts/fix_known_terms.py     # 重新生成 text-map.json
 ```
 
 `channel: "ui"` 的条目只进入运行时文本桥；`channel: "catalog"` 才进入 `vmware.vmsg`。
-对话框模板中的英文在激活后由 Hook 翻译，因此不再需要 `localize_resources.py` 或
-`packs/*/resources`。
+对话框模板中的英文在激活后由 Hook 翻译，因此不再需要重建或替换任何 VMware 资源 DLL。
 
 ## 审校建议
 

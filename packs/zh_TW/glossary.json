@@ -41,10 +41,6 @@
       "target": "偏好設定"
     },
     {
-      "source": "library",
-      "target": "資源庫"
-    },
-    {
       "source": "VMware Tools",
       "target": "VMware Tools"
     }

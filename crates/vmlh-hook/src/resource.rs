@@ -10,8 +10,10 @@ use minhook::MinHook;
 use windows_sys::Win32::Foundation::HMODULE;
 use windows_sys::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte, CP_ACP};
 
-static ORIGINAL_LOAD_STRING_W: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-static ORIGINAL_LOAD_STRING_A: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static ORIGINAL_LOAD_STRING_W: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+static ORIGINAL_LOAD_STRING_A: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 type LoadStringWFn = unsafe extern "system" fn(HMODULE, u32, *mut u16, i32) -> i32;
@@ -85,7 +87,14 @@ unsafe extern "system" fn load_string_a(
     }
     let source = std::slice::from_raw_parts(buffer, length as usize);
     let mut wide = vec![0u16; source.len() * 2 + 2];
-    let wide_len = MultiByteToWideChar(CP_ACP, 0, source.as_ptr(), source.len() as i32, wide.as_mut_ptr(), wide.len() as i32);
+    let wide_len = MultiByteToWideChar(
+        CP_ACP,
+        0,
+        source.as_ptr(),
+        source.len() as i32,
+        wide.as_mut_ptr(),
+        wide.len() as i32,
+    );
     if wide_len <= 0 {
         return length;
     }

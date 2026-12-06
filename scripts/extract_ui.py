@@ -16,7 +16,6 @@ SKIP_STRINGS = {
 }
 DIALOG = re.compile(r"^\s*(\d+)\s+(DIALOG|DIALOGEX)\b")
 MENU = re.compile(r"^\s*(\d+)\s+(MENU|MENUEX)\b")
-STRING = re.compile(r"^\s*(\d+)\s+L\"")
 JAPANESE = re.compile(r"[\u3040-\u30ff]")
 
 

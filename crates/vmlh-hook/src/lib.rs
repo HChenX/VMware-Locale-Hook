@@ -1,10 +1,9 @@
 #![cfg(windows)]
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::{c_void, OsStr};
+use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -24,6 +23,7 @@ mod controls;
 mod dialogs;
 mod font_fallback;
 mod font_substitute;
+mod font_util;
 mod gdi_text;
 mod layout;
 mod locale_hook;
@@ -49,7 +49,6 @@ const DELETE_ACCESS: u32 = 0x0001_0000;
 const CREATE_ALWAYS: u32 = 2;
 const TRUNCATE_EXISTING: u32 = 5;
 const DLL_PROCESS_ATTACH: u32 = 1;
-const MAX_PATH_CHARS: usize = 32768;
 
 static CONFIG: OnceLock<HookConfig> = OnceLock::new();
 static LOG: OnceLock<Mutex<File>> = OnceLock::new();
@@ -127,10 +126,11 @@ unsafe fn config_from_sidecar(module: HMODULE) -> Option<(HookConfig, String)> {
                 .join("hook.json"),
         );
     }
-    let parsed: SidecarConfig = candidates
-        .iter()
-        .find_map(|path| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
+    let parsed: SidecarConfig = candidates.iter().find_map(|path| {
+        std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    })?;
     let catalog = PathBuf::from(&parsed.catalog);
     if !catalog.is_file() {
         return None;
@@ -429,26 +429,8 @@ unsafe fn is_locale_directory(path: *const u16) -> bool {
     !rest.is_empty() && !rest.contains('\\') && rest.eq_ignore_ascii_case(&config.locale)
 }
 
-pub(crate) unsafe fn wide_string(pointer: *const u16) -> String {
-    if pointer.is_null() {
-        return String::new();
-    }
-    let mut length = 0usize;
-    while length < MAX_PATH_CHARS {
-        if *pointer.add(length) == 0 {
-            break;
-        }
-        length += 1;
-    }
-    String::from_utf16_lossy(std::slice::from_raw_parts(pointer, length))
-}
-
-fn wide_nul(value: &str) -> Vec<u16> {
-    OsStr::new(value)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
-}
+use crate::font_util::wide_nul;
+pub(crate) use crate::font_util::wide_string;
 
 fn log_file() -> Option<&'static Mutex<File>> {
     if let Some(file) = LOG.get() {

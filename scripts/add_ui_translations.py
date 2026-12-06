@@ -108,7 +108,6 @@ TRANSLATIONS = {
     "browse": "浏览",
     "&Delete": "删除(&D)",
     "&Go to Snapshot": "转到快照(&G)",
-    "This wizard will guide you through the steps of adding a new shared folder to your virtual machine.": "此向导将引导您完成向虚拟机添加新共享文件夹的步骤。",
     "Select a virtual disk file and associated volume to map to a drive on your machine. When mapped, this drive is available in Windows Explorer.": "选择要映射到计算机驱动器的虚拟磁盘文件和关联卷。映射后，此驱动器可在 Windows 资源管理器中访问。",
     "There was a problem disconnecting drive %c:. The drive may be in use.\n\nYou can force this drive to be disconnected, but any applications using it may behave unpredictably after the disconnect.": "断开驱动器 %c: 时出现问题。该驱动器可能正在使用中。\n\n您可以强制断开此驱动器，但使用它的应用程序在断开后可能表现异常。",
     "&Remember the password on this machine in Credential Manager": "在凭据管理器中记住此计算机上的密码(&R)",

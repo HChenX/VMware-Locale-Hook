@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -116,9 +115,17 @@ def add(issues, severity, rule, key, module, source, target, message):
     )
 
 
+def load_glossary(pack: Path):
+    path = pack / "glossary.json"
+    if not path.is_file():
+        return []
+    return json.loads(path.read_text(encoding="utf-8")).get("terms", [])
+
+
 def audit(pack: Path, locale: str, reference, text_map):
     entries = load_entries(pack)
     exceptions = load_exceptions(pack)
+    glossary = load_glossary(pack)
     issues = []
     by_source = defaultdict(set)
 
@@ -161,6 +168,8 @@ def audit(pack: Path, locale: str, reference, text_map):
                 add(issues, "error", "brand", key, module, source, target, "VMware Workstation translated as 工作站")
             if brand == "VMware Tools" and "VMware 工具" in target:
                 add(issues, "error", "brand", key, module, source, target, "VMware Tools translated")
+        if "Workstation" in source and "工作站" in target:
+            add(issues, "error", "brand", key, module, source, target, "Workstation translated as 工作站")
 
         for term, bad_variants, preferred in TERMS.get(locale, []):
             if term.lower() not in source.lower():
@@ -179,6 +188,24 @@ def audit(pack: Path, locale: str, reference, text_map):
                     )
 
         technical = is_technical(source.strip())
+        for term in glossary:
+            needle = term.get("source", "")
+            expected = term.get("target", "")
+            if not needle or not expected:
+                continue
+            if re.search(r"\b" + re.escape(needle) + r"\b", source, re.IGNORECASE):
+                if expected not in target and (key, "glossary") not in exceptions:
+                    add(
+                        issues,
+                        "warning",
+                        "glossary",
+                        key,
+                        module,
+                        source,
+                        target,
+                        f"glossary term {needle!r} should map to {expected!r}",
+                    )
+
         if not re.search(r"[\u3400-\u9fff]", target) and re.search(r"[A-Za-z]{3,}", source):
             if not technical and not PROPER_NOUN.match(source.strip()) and not source.strip().isupper():
                 add(issues, "warning", "untranslated", key, module, source, target, "target has no CJK")

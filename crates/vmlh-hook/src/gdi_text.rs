@@ -5,15 +5,14 @@
 //! boxes. Select a CJK-capable font for the duration of the draw call.
 
 use std::collections::HashMap;
-use std::ffi::{c_void, OsStr};
-use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use minhook::MinHook;
 use windows_sys::Win32::Foundation::{HWND, RECT, SIZE};
 
+use crate::font_util::{contains_cjk as slice_contains_cjk, is_cjk_face, preferred_face, set_face};
 use crate::text_bridge;
 use windows_sys::Win32::Graphics::Gdi::{
     CreateFontIndirectW, GetCurrentObject, GetObjectW, GetTextExtentPoint32W, SelectObject,
@@ -32,7 +31,8 @@ type FontKey = (i32, i32, u8);
 type FontCache = Mutex<HashMap<FontKey, usize>>;
 
 static FONT_CACHE: OnceLock<FontCache> = OnceLock::new();
-static FIT_CACHE: OnceLock<Mutex<HashMap<(i32, i32, u8, u8), usize>>> = OnceLock::new();
+type FitKey = (i32, i32, u8, u8);
+static FIT_CACHE: OnceLock<Mutex<HashMap<FitKey, usize>>> = OnceLock::new();
 static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 type DrawTextWFn = unsafe extern "system" fn(HDC, *const u16, i32, *mut RECT, u32) -> i32;
@@ -222,10 +222,7 @@ unsafe fn expanded_rect(
     if measured + 12 <= available {
         return None;
     }
-    let width = measured
-        .saturating_add(24)
-        .max(available)
-        .min(1200);
+    let width = measured.saturating_add(24).max(available).min(1200);
     let mut expanded = *original;
     expanded.right = expanded.left + width;
     Some(expanded)
@@ -242,7 +239,8 @@ unsafe fn with_fitted_font<F>(
 where
     F: FnOnce() -> i32,
 {
-    if text.is_null() || !contains_cjk(text, count) || format & DT_CALCRECT != 0 || !should_fit(dc) {
+    if text.is_null() || !contains_cjk(text, count) || format & DT_CALCRECT != 0 || !should_fit(dc)
+    {
         return with_cjk_font(dc, text, count, draw);
     }
     let original = GetCurrentObject(dc, OBJ_FONT as u32);
@@ -361,10 +359,7 @@ unsafe fn contains_cjk(text: *const u16, count: i32) -> bool {
         count as usize
     };
     let chars = std::slice::from_raw_parts(text, length);
-    chars.iter().any(|value| {
-        matches!(*value,
-            0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)
-    })
+    slice_contains_cjk(chars)
 }
 
 unsafe fn cjk_font_for(dc: HDC) -> Option<HFONT> {
@@ -412,78 +407,4 @@ unsafe fn cjk_font_for(dc: HDC) -> Option<HFONT> {
     }
     cache.insert(key, font as usize);
     Some(font)
-}
-
-fn is_cjk_face(face: &[u16; 32]) -> bool {
-    let name = wide_string(face.as_ptr());
-    [
-        "YaHei", "SimSun", "JhengHei", "MingLiU", "PMingLiU", "SimHei",
-    ]
-    .iter()
-    .any(|candidate| name.contains(candidate))
-}
-
-fn preferred_face() -> Vec<u16> {
-    let windows = windows_directory();
-    let traditional = crate::configured_locale()
-        .map(|locale| locale.eq_ignore_ascii_case("zh_TW"))
-        .unwrap_or(false);
-    let candidates: &[(&str, &str)] = if traditional {
-        &[
-            ("msjh.ttc", "Microsoft JhengHei UI"),
-            ("msyh.ttc", "Microsoft YaHei UI"),
-            ("simsun.ttc", "SimSun"),
-        ]
-    } else {
-        &[
-            ("msyh.ttc", "Microsoft YaHei UI"),
-            ("simhei.ttf", "SimHei"),
-            ("simsun.ttc", "SimSun"),
-        ]
-    };
-    for (file, face) in candidates {
-        if windows.join("Fonts").join(file).is_file() {
-            return wide_nul(face);
-        }
-    }
-    wide_nul("Microsoft YaHei UI")
-}
-
-fn windows_directory() -> PathBuf {
-    let mut buffer = [0u16; 260];
-    let length = unsafe {
-        windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW(
-            buffer.as_mut_ptr(),
-            buffer.len() as u32,
-        )
-    } as usize;
-    if length == 0 {
-        return PathBuf::from(".");
-    }
-    PathBuf::from(String::from_utf16_lossy(&buffer[..length]))
-}
-
-fn set_face(target: &mut [u16; 32], face: &[u16]) {
-    target.fill(0);
-    let limit = target.len().saturating_sub(1);
-    let length = face.len().min(limit);
-    target[..length].copy_from_slice(&face[..length]);
-}
-
-fn wide_string(pointer: *const u16) -> String {
-    if pointer.is_null() {
-        return String::new();
-    }
-    let mut length = 0usize;
-    while length < 32768 && unsafe { *pointer.add(length) } != 0 {
-        length += 1;
-    }
-    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(pointer, length) })
-}
-
-fn wide_nul(value: &str) -> Vec<u16> {
-    OsStr::new(value)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
 }

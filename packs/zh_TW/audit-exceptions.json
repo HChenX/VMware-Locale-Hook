@@ -10,6 +10,11 @@
       "key": "msg.vmui.menu.cnxPopup.remove",
       "rule": "text-map",
       "reason": "The flat source map cannot carry both 移除 and 刪除 for '&Remove'; this key is driven by the vmsg catalog, so the map's generic 刪除 is acceptable."
+    },
+    {
+      "key": "msg.vmkvm.App.registerCycleHotKey.error",
+      "rule": "glossary",
+      "reason": "'preferences' occurs inside the quoted command-line argument --preferences, not as a UI label."
     }
   ]
 }

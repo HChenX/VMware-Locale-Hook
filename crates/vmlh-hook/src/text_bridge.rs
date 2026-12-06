@@ -25,6 +25,7 @@ const CP_ACP: u32 = 0;
 
 static MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
 static REVERSE: OnceLock<HashMap<String, String>> = OnceLock::new();
+static FRAGMENTS: OnceLock<Vec<(String, String)>> = OnceLock::new();
 static ORIGINAL_SET_TEXT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_SET_TEXT_A: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_SET_DLG_TEXT: AtomicUsize = AtomicUsize::new(0);
@@ -46,6 +47,19 @@ pub unsafe fn load(path: Option<&str>) {
     let Ok(mut map) = serde_json::from_slice::<HashMap<String, String>>(&bytes) else {
         return;
     };
+    let mut fragments = Vec::new();
+    map.retain(|source, target| {
+        if let Some(fragment) = source.strip_prefix("@fragment:") {
+            fragments.push((fragment.to_string(), target.clone()));
+            false
+        } else {
+            true
+        }
+    });
+    fragments.sort_by_key(|fragment| std::cmp::Reverse(fragment.0.len()));
+    if !fragments.is_empty() {
+        let _ = FRAGMENTS.set(fragments);
+    }
     // Add accelerator-free variants so owner-drawn text still matches.
     for (source, target) in map.clone() {
         if source.contains('&') {
@@ -61,7 +75,9 @@ pub unsafe fn load(path: Option<&str>) {
         let mut reverse = HashMap::new();
         for (source, target) in &map {
             if !target.is_empty() {
-                reverse.entry(target.clone()).or_insert_with(|| source.clone());
+                reverse
+                    .entry(target.clone())
+                    .or_insert_with(|| source.clone());
             }
         }
         let _ = REVERSE.set(reverse);
@@ -156,23 +172,11 @@ pub fn translate(text: &str) -> Option<String> {
             }
         }
     }
-    let traditional = crate::configured_locale()
-        .map(|locale| locale.eq_ignore_ascii_case("zh_TW"))
-        .unwrap_or(false);
-    let replacements: &[(&str, &str)] = if traditional {
-        &[
-            ("Workstation 25H2 or later", "Workstation 25H2 或更新版本"),
-            ("Fusion 25H2 or later", "Fusion 25H2 或更新版本"),
-        ]
-    } else {
-        &[
-            ("Workstation 25H2 or later", "Workstation 25H2 或更高版本"),
-            ("Fusion 25H2 or later", "Fusion 25H2 或更高版本"),
-        ]
-    };
-    for (source, target) in replacements {
-        if text.contains(source) {
-            return Some(text.replace(source, target));
+    if let Some(fragments) = FRAGMENTS.get() {
+        for (source, target) in fragments {
+            if text.contains(source) {
+                return Some(text.replace(source, target));
+            }
         }
     }
     None

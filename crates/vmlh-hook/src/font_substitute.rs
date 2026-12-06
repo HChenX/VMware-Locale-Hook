@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
+
+use crate::font_util::wide_string;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -117,7 +119,7 @@ unsafe extern "system" fn select_object(dc: HDC, object: *mut c_void) -> *mut c_
     let window = WindowFromDC(dc) as HWND;
     if !window.is_null() && class_name(window).eq_ignore_ascii_case("VMwareStaticLink") {
         if let Some(replacement) = cjk_font_for_object(object) {
-            return original(dc, replacement as *mut c_void);
+            return original(dc, replacement);
         }
     }
     original(dc, object)
@@ -161,7 +163,7 @@ unsafe fn cjk_font_for_object(object: *mut c_void) -> Option<*mut c_void> {
     }
     let mut replacement = current;
     replacement.lfCharSet = windows_sys::Win32::Graphics::Gdi::DEFAULT_CHARSET;
-    let preferred = crate::font_fallback::preferred_face();
+    let preferred = crate::font_util::preferred_face();
     let limit = replacement.lfFaceName.len().saturating_sub(1);
     let length = preferred.len().min(limit);
     replacement.lfFaceName.fill(0);
@@ -172,7 +174,7 @@ unsafe fn cjk_font_for_object(object: *mut c_void) -> Option<*mut c_void> {
     }
     cache.insert(key, created as usize);
     crate::log("font_staticlink_substitute_active");
-    Some(created as *mut c_void)
+    Some(created)
 }
 
 unsafe extern "system" fn get_stock_object(index: i32) -> *mut c_void {
@@ -223,7 +225,7 @@ unsafe extern "system" fn get_stock_object(index: i32) -> *mut c_void {
     let italic = logfont.lfItalic;
     let quality = logfont.lfQuality;
     let pitch = logfont.lfPitchAndFamily;
-    let face = crate::font_fallback::preferred_face();
+    let face = crate::font_util::preferred_face();
     logfont.lfHeight = height;
     logfont.lfWidth = width;
     logfont.lfWeight = weight;
@@ -298,7 +300,7 @@ fn substitute(logfont: &mut LOGFONTW, include_dialog_faces: bool) -> bool {
     {
         return false;
     }
-    let preferred = crate::font_fallback::preferred_face();
+    let preferred = crate::font_util::preferred_face();
     let limit = logfont.lfFaceName.len().saturating_sub(1);
     let length = preferred.len().min(limit);
     logfont.lfFaceName.fill(0);
@@ -319,15 +321,4 @@ unsafe fn class_name(window: HWND) -> String {
     let mut buffer = [0u16; 128];
     let length = GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32);
     String::from_utf16_lossy(&buffer[..length.max(0) as usize])
-}
-
-fn wide_string(pointer: *const u16) -> String {
-    if pointer.is_null() {
-        return String::new();
-    }
-    let mut length = 0usize;
-    while length < 32 && unsafe { *pointer.add(length) } != 0 {
-        length += 1;
-    }
-    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(pointer, length) })
 }
