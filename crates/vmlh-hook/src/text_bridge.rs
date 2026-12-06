@@ -10,12 +10,16 @@ use std::collections::HashMap;
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use windows_sys::Win32::Foundation::HWND;
 
 use minhook::MinHook;
+use vmlh_core::validate::parse_args;
 use windows_sys::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte};
 use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows_sys::Win32::UI::WindowsAndMessaging::GetDlgItem;
 
 const CP_ACP: u32 = 0;
 
@@ -124,7 +128,18 @@ pub fn translate(text: &str) -> Option<String> {
     for candidate in candidates {
         if let Some(target) = map.get(candidate) {
             if !target.is_empty() && target != candidate {
-                return Some(target.clone());
+                let source_args = parse_args(candidate);
+                let target_args = parse_args(target);
+                if source_args.args == target_args.args && !target_args.has_percent_n {
+                    return Some(target.clone());
+                }
+                static REJECTED: AtomicBool = AtomicBool::new(false);
+                if !REJECTED.swap(true, Ordering::Relaxed) {
+                    crate::log(&format!(
+                        "text_map_rejected source={:?} target={:?}",
+                        candidate, target
+                    ));
+                }
             }
         }
     }
@@ -182,10 +197,13 @@ unsafe extern "system" fn set_window_text_w(window: *mut c_void, text: *const u1
         return 0;
     }
     let original: SetWindowTextWFn = std::mem::transmute(address);
-    if let Some(translated) = translate_wide(text, -1) {
-        return original(window, translated.as_ptr());
-    }
-    original(window, text)
+    let result = if let Some(translated) = translate_wide(text, -1) {
+        original(window, translated.as_ptr())
+    } else {
+        original(window, text)
+    };
+    crate::font_fallback::apply_to_window(window as HWND);
+    result
 }
 
 unsafe extern "system" fn set_dlg_item_text_w(
@@ -198,10 +216,16 @@ unsafe extern "system" fn set_dlg_item_text_w(
         return 0;
     }
     let original: SetDlgItemTextWFn = std::mem::transmute(address);
-    if let Some(translated) = translate_wide(text, -1) {
-        return original(dialog, item, translated.as_ptr());
+    let result = if let Some(translated) = translate_wide(text, -1) {
+        original(dialog, item, translated.as_ptr())
+    } else {
+        original(dialog, item, text)
+    };
+    let control = GetDlgItem(dialog as HWND, item);
+    if !control.is_null() {
+        crate::font_fallback::apply_to_window(control);
     }
-    original(dialog, item, text)
+    result
 }
 
 unsafe extern "system" fn set_window_text_a(window: *mut c_void, text: *const u8) -> i32 {
@@ -210,10 +234,13 @@ unsafe extern "system" fn set_window_text_a(window: *mut c_void, text: *const u8
         return 0;
     }
     let original: SetWindowTextAFn = std::mem::transmute(address);
-    if let Some(translated) = translate_ansi(text) {
-        return original(window, translated.as_ptr());
-    }
-    original(window, text)
+    let result = if let Some(translated) = translate_ansi(text) {
+        original(window, translated.as_ptr())
+    } else {
+        original(window, text)
+    };
+    crate::font_fallback::apply_to_window(window as HWND);
+    result
 }
 
 unsafe extern "system" fn set_dlg_item_text_a(
@@ -226,10 +253,16 @@ unsafe extern "system" fn set_dlg_item_text_a(
         return 0;
     }
     let original: SetDlgItemTextAFn = std::mem::transmute(address);
-    if let Some(translated) = translate_ansi(text) {
-        return original(dialog, item, translated.as_ptr());
+    let result = if let Some(translated) = translate_ansi(text) {
+        original(dialog, item, translated.as_ptr())
+    } else {
+        original(dialog, item, text)
+    };
+    let control = GetDlgItem(dialog as HWND, item);
+    if !control.is_null() {
+        crate::font_fallback::apply_to_window(control);
     }
-    original(dialog, item, text)
+    result
 }
 
 unsafe fn translate_ansi(text: *const u8) -> Option<Vec<u8>> {

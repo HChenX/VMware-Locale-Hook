@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::{c_void, OsStr};
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
@@ -20,6 +20,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
 mod child;
+mod font_fallback;
 mod gdi_text;
 mod locale_hook;
 mod text_bridge;
@@ -204,9 +205,10 @@ unsafe fn initialize(module: HMODULE) {
     let hook_path = module_path(module);
     let text_hooks = gdi_text::install();
     let bridge_hooks = text_bridge::install();
+    let font_fallbacks = font_fallback::install(module);
     let locale_hooks = locale_hook::install();
     let child_hook = child::install(&hook_path) as usize;
-    installed += text_hooks + bridge_hooks + locale_hooks + child_hook;
+    installed += text_hooks + bridge_hooks + font_fallbacks + locale_hooks + child_hook;
     if installed == 0 {
         log("hook_install_failed: no API could be hooked");
         return;
@@ -216,7 +218,7 @@ unsafe fn initialize(module: HMODULE) {
         return;
     }
     log(&format!(
-        "hook_install_ok installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
+        "hook_install_ok installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} fontfallback={font_fallbacks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
         CONFIG
             .get()
             .map(|config| config.locale.as_str())
@@ -352,10 +354,51 @@ unsafe extern "system" fn load_library_ex_w(path: *const u16, file: HANDLE, flag
     call_original_load_library(path, file, flags)
 }
 
+static PROCESS_NAME: OnceLock<String> = OnceLock::new();
+static DENIED_CATALOGS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+unsafe fn current_process_name() -> &'static str {
+    PROCESS_NAME.get_or_init(|| {
+        let mut buffer = vec![0u16; 32768];
+        let length = GetModuleFileNameW(
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+        ) as usize;
+        if length == 0 {
+            return String::new();
+        }
+        let path = PathBuf::from(String::from_utf16_lossy(&buffer[..length]));
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    })
+}
+
 unsafe fn redirect_target(path: *const u16) -> Option<String> {
     let config = CONFIG.get()?;
     let text = wide_string(path);
-    match plan_redirect(&text, config)? {
+    let decision = plan_redirect(&text, config)?;
+    if let Redirect::Catalog = &decision {
+        let file = text.rsplit(['\\', '/']).next().unwrap_or_default();
+        if !file.eq_ignore_ascii_case("vmware.vmsg")
+            && !current_process_name().eq_ignore_ascii_case("vmnetcfg.exe")
+        {
+            let key = format!("{}|{}", current_process_name(), file);
+            let denied = DENIED_CATALOGS.get_or_init(|| Mutex::new(HashSet::new()));
+            if let Ok(mut denied) = denied.lock() {
+                if denied.insert(key) {
+                    log(&format!(
+                        "redirect_skipped_unknown_catalog process={} file={}",
+                        current_process_name(),
+                        file
+                    ));
+                }
+            }
+            return None;
+        }
+    }
+    match decision {
         Redirect::Catalog => Some(config.catalog.clone()),
         Redirect::Resource(kind) => config.resources.get(&kind).cloned(),
     }
