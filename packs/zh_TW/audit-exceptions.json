@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "exceptions": [
+    {
+      "key": "msg.vmui.menu.cnxPopup.remove",
+      "rule": "same-source",
+      "reason": "Connection removal uses 移除; inventory/file removal uses 刪除. The English source is identical, so the variant is intentional."
+    },
+    {
+      "key": "msg.vmui.menu.cnxPopup.remove",
+      "rule": "text-map",
+      "reason": "The flat source map cannot carry both 移除 and 刪除 for '&Remove'; this key is driven by the vmsg catalog, so the map's generic 刪除 is acceptable."
+    }
+  ]
+}

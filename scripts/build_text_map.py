@@ -217,6 +217,13 @@ def main() -> int:
         if source.endswith(":"):
             mapping.setdefault(source[:-1], target)
 
+    # The runtime now uses VMware's built-in English resources; drop any
+    # Japanese source keys left over from the old resource-DLL workflow.
+    mapping = {
+        source: target
+        for source, target in mapping.items()
+        if not re.search(r"[\u3040-\u30ff]", source)
+    }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(mapping, ensure_ascii=False), encoding="utf-8")
     print(f"{args.locale}: {len(mapping)} entries -> {args.out}")

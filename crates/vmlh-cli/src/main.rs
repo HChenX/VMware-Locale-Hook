@@ -340,6 +340,7 @@ fn packs(command: PacksCommand) -> Result<()> {
                         .cloned()
                         .unwrap_or_default(),
                     status: "todo".to_string(),
+                    channel: "catalog".to_string(),
                     note: String::new(),
                     source_hash: String::new(),
                 };
@@ -396,6 +397,7 @@ fn packs(command: PacksCommand) -> Result<()> {
                     target: value.to_string(),
                     module: String::new(),
                     status: "imported-legacy".to_string(),
+                    channel: "catalog".to_string(),
                     note: String::new(),
                     source_hash: String::new(),
                 };

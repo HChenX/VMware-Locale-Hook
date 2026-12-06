@@ -24,6 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetDlgItem;
 const CP_ACP: u32 = 0;
 
 static MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
+static REVERSE: OnceLock<HashMap<String, String>> = OnceLock::new();
 static ORIGINAL_SET_TEXT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_SET_TEXT_A: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_SET_DLG_TEXT: AtomicUsize = AtomicUsize::new(0);
@@ -57,6 +58,13 @@ pub unsafe fn load(path: Option<&str>) {
     }
     if !map.is_empty() {
         let count = map.len();
+        let mut reverse = HashMap::new();
+        for (source, target) in &map {
+            if !target.is_empty() {
+                reverse.entry(target.clone()).or_insert_with(|| source.clone());
+            }
+        }
+        let _ = REVERSE.set(reverse);
         let _ = MAP.set(map);
         if !LOGGED.swap(true, Ordering::Relaxed) {
             crate::log(&format!("text_map_loaded entries={count}"));
@@ -120,6 +128,11 @@ pub unsafe fn install() -> usize {
         }
     }
     installed
+}
+
+/// Best-effort inverse lookup used when a legacy control cannot render CJK.
+pub fn reverse_translate(text: &str) -> Option<String> {
+    REVERSE.get()?.get(text).cloned()
 }
 
 pub fn translate(text: &str) -> Option<String> {
@@ -197,12 +210,18 @@ unsafe extern "system" fn set_window_text_w(window: *mut c_void, text: *const u1
         return 0;
     }
     let original: SetWindowTextWFn = std::mem::transmute(address);
+    if crate::dialogs::in_message_box() {
+        return original(window, text);
+    }
     let result = if let Some(translated) = translate_wide(text, -1) {
         original(window, translated.as_ptr())
     } else {
         original(window, text)
     };
     crate::font_fallback::apply_to_window(window as HWND);
+    // Defers SetWindowPos until the control's own WM_SETTEXT handling and
+    // repaint have completed, avoiding re-entrant comctl32 callbacks.
+    crate::layout::schedule_window(window as HWND);
     result
 }
 
@@ -216,6 +235,9 @@ unsafe extern "system" fn set_dlg_item_text_w(
         return 0;
     }
     let original: SetDlgItemTextWFn = std::mem::transmute(address);
+    if crate::dialogs::in_message_box() {
+        return original(dialog, item, text);
+    }
     let result = if let Some(translated) = translate_wide(text, -1) {
         original(dialog, item, translated.as_ptr())
     } else {
@@ -224,6 +246,7 @@ unsafe extern "system" fn set_dlg_item_text_w(
     let control = GetDlgItem(dialog as HWND, item);
     if !control.is_null() {
         crate::font_fallback::apply_to_window(control);
+        crate::layout::schedule_window(control);
     }
     result
 }
@@ -234,12 +257,16 @@ unsafe extern "system" fn set_window_text_a(window: *mut c_void, text: *const u8
         return 0;
     }
     let original: SetWindowTextAFn = std::mem::transmute(address);
+    if crate::dialogs::in_message_box() {
+        return original(window, text);
+    }
     let result = if let Some(translated) = translate_ansi(text) {
         original(window, translated.as_ptr())
     } else {
         original(window, text)
     };
     crate::font_fallback::apply_to_window(window as HWND);
+    crate::layout::schedule_window(window as HWND);
     result
 }
 
@@ -253,6 +280,9 @@ unsafe extern "system" fn set_dlg_item_text_a(
         return 0;
     }
     let original: SetDlgItemTextAFn = std::mem::transmute(address);
+    if crate::dialogs::in_message_box() {
+        return original(dialog, item, text);
+    }
     let result = if let Some(translated) = translate_ansi(text) {
         original(dialog, item, translated.as_ptr())
     } else {
@@ -261,6 +291,7 @@ unsafe extern "system" fn set_dlg_item_text_a(
     let control = GetDlgItem(dialog as HWND, item);
     if !control.is_null() {
         crate::font_fallback::apply_to_window(control);
+        crate::layout::schedule_window(control);
     }
     result
 }

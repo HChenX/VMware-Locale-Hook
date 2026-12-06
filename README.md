@@ -8,9 +8,14 @@ VMware 的数字签名与升级。
 
 ## 特性
 
-- Hook 语言资源读取：重定向 `messages/<locale>/*.vmsg` 与语言资源 DLL，不修改安装目录。
-- 覆盖二级界面：注入 `vmnetcfg.exe` 等 UI 子进程，并为缺少中文资源 DLL 的旧版界面提供运行时文本桥。
-- 中文字形修复：为旧版 Win32/XUI 控件替换 CJK 字体，避免方框字。
+- Hook 语言资源读取：只重定向 `messages/<locale>/*.vmsg`，不修改安装目录，也不重建 VMware 资源 DLL。
+- 覆盖二级界面：注入 `vmnetcfg.exe` 等 UI 子进程；使用内置英文资源，在 LoadString、MessageBox、
+  窗口文本和 GDI 绘制边界应用文本桥。
+- 中文字形修复：为旧版 Win32/XUI 控件替换 CJK 字体，并替换忽略 `WM_SETFONT` 的旧控件所用的
+  `System`/stock 字体，避免方框字。
+- 布局修复：翻译后按实际字体测量控件，扩展宽度、长静态文本自动换行并增高，减少截断。
+- 翻译审校：提供 `scripts/audit.py` 检查占位符、品牌词、术语、同源多译、长度等，当前 zh_CN/zh_TW
+  均为 0 error / 0 warning。
 - 任意语言：语言包与代码分离，支持叠加、优先级和回退。
 - 无感启动：安装后双击桌面快捷方式即可，不带控制台窗口，也无需手动传参数。
 - 自动定位：从注册表读取 VMware 安装路径与版本，不依赖固定安装目录。
@@ -26,10 +31,10 @@ VMware 启动时按 `--locale <tag>` 查找 `messages/<tag>/vmware.vmsg`，并�
 1. 合并语言包，写入用户数据目录下的缓存；
 2. 用 `ShellExecuteEx` 正常启动 `vmware.exe --locale <tag>`；
 3. 立即注入 Hook DLL，对 `CreateFileW` / `GetFileAttributesW` / `LoadLibraryExW` 做后缀匹配，
-   把语言资源请求改写到缓存或语言包资源；
+   把 `vmware.vmsg` 请求改写到缓存；
 4. 在 `vmware.exe` 创建 UI 子进程时注入同一 Hook，并为其补充目标 locale；
-5. 对通过资源 DLL 或硬编码文本显示的旧版界面，在窗口文本 / GDI 绘制边界应用文本桥，
-   同时对 CJK 文本切换到可显示中文的字体。
+5. 使用 VMware 内置的英文 UI 资源，在 LoadString、MessageBox、窗口文本和 GDI 绘制边界应用
+   文本桥；对话框模板文本在激活后由 Hook 翻译，CJK 文本切换到可显示中文的字体。
 
 配置通过 Hook DLL 旁的 `vmlh-hook.json` 传递（同时写入用户数据目录作为后备），因此不依赖环境变量继承。
 
@@ -49,8 +54,8 @@ scripts/           构建、安装、冒烟测试、资源本地化与翻译辅�
 docs/              架构、兼容性与翻译说明
 ```
 
-语言包内的 `resources/` 放置可选的 `vmui-*.dll` / `vmappsdk-*.dll`，`text-map.json`
-是旧版界面文本桥使用的“原文 -> 译文”映射。
+`text-map.json` 是旧版界面文本桥使用的“英文原文 -> 中文”映射；语言包不再包含任何
+VMware 派生的 `vmui-*.dll` / `vmappsdk-*.dll`。
 
 ## 构建
 
@@ -138,8 +143,9 @@ vmlh self-test                                         # 校验官方语言目�
 packs/<locale>/
   pack.json
   strings/*.jsonl
-  resources/          # 可选，翻译后的 vmui/vmappsdk 资源 DLL
+  text-map.json       # 运行时文本桥映射（由 pack + UI 资源提取生成）
   glossary.json       # 可选，术语表
+  audit-exceptions.json # 可选，经审校的例外
 ```
 
 `pack.json` 描述 locale、显示名称、优先级、版本范围和资源；`strings/*.jsonl` 每行一条：
@@ -149,6 +155,7 @@ packs/<locale>/
 ```
 
 未出现在语言包中的 key 会自动回退到 VMware 内联英文；`status` 为 `todo` 或 `rejected` 的条目不参与构建。
+条目的 `channel` 为 `catalog`（进入 vmsg）或 `ui`（只进入运行时文本桥，不进入 vmsg）。
 内置语言包由术语表约束的机器翻译生成，欢迎人工审校并通过 `status: reviewed` 标记。
 
 生成/补全语言包：
@@ -177,23 +184,27 @@ vmlh-hook-harness "<path>/messages/zh_CN/vmware.vmsg"
 
 ## 旧版界面与资源
 
-部分 VMware 界面（例如首选项页签、虚拟网络编辑器）不读取 `vmware.vmsg`，而是使用资源 DLL
-或编译进程序的英文文本。语言包通过以下方式覆盖它们：
+部分 VMware 界面（例如首选项页签、虚拟网络编辑器）不读取 `vmware.vmsg`，而是使用编译进
+程序的英文对话框/菜单/字符串表。语言包通过以下方式覆盖它们：
 
-- `resources/vmappsdk-*.dll`：从官方语言资源重建的资源 DLL，只替换字符串表，保留图标、XUI 布局和对话框；
-- `text-map.json`：由英文参考、翻译目录和资源译文生成的“原文 -> 译文”映射，Hook 在
-  `SetWindowText` / `DrawText` 等边界替换；
-- 字体回退：旧版控件使用 `MS Shell Dlg 2` 时，绘制阶段临时选择支持 CJK 的字体。
+- `text-map.json`：英文原文到中文的映射，Hook 在 `LoadString`、`MessageBoxW`、`SetWindowText`、
+  `DrawText`、`TextOut` 等边界替换；
+- 对话框模板文本在激活后由 Hook 翻译（Static/Button/SysLink），不修改任何 VMware DLL；
+- 字体回退与 stock 字体替换：覆盖忽略 `WM_SETFONT` 的旧控件。
 
-生成资源 DLL 的脚本为 `scripts/localize_resources.py`，需要 MinGW 与包含日文资源的 VMware 安装；
-翻译映射由 `scripts/build_text_map.py` 生成。仓库中已包含生成结果，普通构建无需重复生成。
+英文 UI 资源由 `scripts/extract_ui.py` 从 `windres` 转储提取，缺失文案通过
+`scripts/add_ui_translations.py` 或翻译管线补入 `channel: "ui"` 条目。普通构建/安装无需 MinGW 或
+任何 VMware 派生 DLL。
 
 ## 已知限制
 
 - 只支持 64 位 Windows 与 64 位 VMware Workstation。
 - 语言在 VMware 启动时加载，切换语言需要重启 VMware。
 - 极少数完全硬编码且未命中映射表的文本仍会保留原文。
-- 旧版 XUI 控件的宽度按原文设计，个别较长的中文标签可能被截断；可通过缩短该词条译文规避。
+- 旧版 XUI 控件的宽度按原文设计；本版本已加入宽度/换行修复，但极长的固定布局文本仍可能通过
+  缩短译文规避。
+- VMware 26.0.1 自身在“配置加密”页空密码点下一步会崩溃，未注入 Hook 的英文原版同样复现，
+  不属于本工具引入的问题（证据见 docs/compatibility.md）。
 - 运行目录应位于正常用户可写、非低完整性标签的位置；低完整性目录会导致 VMware 自身日志初始化失败。
 
 ## 许可

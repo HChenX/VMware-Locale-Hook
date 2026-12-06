@@ -31,6 +31,11 @@ if (-not $hook) { throw 'hook DLL not found in build output' }
 Copy-Item $hook.FullName (Join-Path $Destination 'vmlh-hook.dll') -Force
 $packs = Join-Path $root 'packs'
 if (Test-Path $packs) { Copy-Item $packs $Destination -Recurse -Force }
+# The runtime must not ship VMware-derived resource DLLs.
+Get-ChildItem (Join-Path $Destination 'packs') -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+    $resources = Join-Path $_.FullName 'resources'
+    if (Test-Path $resources) { Remove-Item $resources -Recurse -Force }
+}
 
 $vmware = $null
 foreach ($key in @('HKLM:\SOFTWARE\VMware, Inc.\VMware Workstation', 'HKLM:\SOFTWARE\WOW6432Node\VMware, Inc.\VMware Workstation')) {

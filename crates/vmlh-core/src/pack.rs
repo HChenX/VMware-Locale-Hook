@@ -31,6 +31,10 @@ fn default_status() -> String {
     "translated".to_string()
 }
 
+fn default_channel() -> String {
+    "catalog".to_string()
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Requires {
@@ -89,6 +93,9 @@ pub struct Entry {
     pub module: String,
     #[serde(default = "default_status")]
     pub status: String,
+    /// "catalog" (composed into vmware.vmsg) or "ui" (runtime text bridge only).
+    #[serde(default = "default_channel")]
+    pub channel: String,
     #[serde(default)]
     pub note: String,
     #[serde(default)]
@@ -140,6 +147,7 @@ impl Pack {
                             target: value.to_string(),
                             module: String::new(),
                             status: "raw".to_string(),
+                            channel: "catalog".to_string(),
                             note: String::new(),
                             source_hash: String::new(),
                         },
@@ -245,6 +253,9 @@ pub fn compose(packs: &[Pack], reference: Option<&Reference>) -> BuildResult {
         let pack = &packs[index];
         let mut applied = 0usize;
         for (key, entry) in &pack.entries {
+            if entry.channel == "ui" {
+                continue;
+            }
             if entry.target.is_empty() || entry.status == "rejected" || entry.status == "todo" {
                 continue;
             }
@@ -324,6 +335,7 @@ mod tests {
             target: target.to_string(),
             module: String::new(),
             status: "translated".to_string(),
+            channel: "catalog".to_string(),
             note: String::new(),
             source_hash: String::new(),
         }

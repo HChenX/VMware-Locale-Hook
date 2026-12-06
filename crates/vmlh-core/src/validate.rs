@@ -187,6 +187,9 @@ pub fn check_pack(pack: &Pack, reference: &Reference) -> CheckReport {
     let mut covered = 0usize;
 
     for (key, entry) in &pack.entries {
+        if entry.channel == "ui" {
+            continue;
+        }
         if entry.target.trim().is_empty() {
             if entry.status != "todo" && entry.status != "rejected" {
                 report.warnings.push(Issue {

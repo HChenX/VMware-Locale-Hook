@@ -20,9 +20,14 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
 mod child;
+mod controls;
+mod dialogs;
 mod font_fallback;
+mod font_substitute;
 mod gdi_text;
+mod layout;
 mod locale_hook;
+mod resource;
 mod text_bridge;
 
 type CreateFileWFn = unsafe extern "system" fn(
@@ -205,10 +210,22 @@ unsafe fn initialize(module: HMODULE) {
     let hook_path = module_path(module);
     let text_hooks = gdi_text::install();
     let bridge_hooks = text_bridge::install();
+    let dialog_hooks = dialogs::install();
+    let control_hooks = controls::install();
     let font_fallbacks = font_fallback::install(module);
+    let font_substitutions = font_substitute::install();
+    let resource_hooks = resource::install();
     let locale_hooks = locale_hook::install();
     let child_hook = child::install(&hook_path) as usize;
-    installed += text_hooks + bridge_hooks + font_fallbacks + locale_hooks + child_hook;
+    installed += text_hooks
+        + bridge_hooks
+        + dialog_hooks
+        + control_hooks
+        + font_fallbacks
+        + font_substitutions
+        + resource_hooks
+        + locale_hooks
+        + child_hook;
     if installed == 0 {
         log("hook_install_failed: no API could be hooked");
         return;
@@ -218,7 +235,7 @@ unsafe fn initialize(module: HMODULE) {
         return;
     }
     log(&format!(
-        "hook_install_ok installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} fontfallback={font_fallbacks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
+        "hook_install_ok installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} dialog={dialog_hooks} controls={control_hooks} fontfallback={font_fallbacks} fontsubst={font_substitutions} resource={resource_hooks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
         CONFIG
             .get()
             .map(|config| config.locale.as_str())
@@ -294,12 +311,6 @@ unsafe extern "system" fn create_file_w(
             flags,
             template,
         );
-    }
-    let seen = wide_string(path);
-    if seen.to_ascii_lowercase().contains("\\messages\\") {
-        log(&format!(
-            "seen_messages path={seen} access=0x{access:08X} disposition={disposition}"
-        ));
     }
     call_original_create_file(
         path,

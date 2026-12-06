@@ -58,6 +58,7 @@ struct LaunchOptions {
     reference: Option<PathBuf>,
     install_dir: Option<PathBuf>,
     catalog: Option<PathBuf>,
+    legacy_ja: bool,
     vmware_args: Vec<String>,
 }
 
@@ -116,6 +117,7 @@ pub fn run_from_args(args: Vec<OsString>) -> Result<i32> {
                     index += 1;
                     options.catalog = args.get(index).map(PathBuf::from);
                 }
+                "--legacy-ja" => options.legacy_ja = true,
                 "--help" | "-h" => {
                     println!("{}", usage());
                     return Ok(0);
@@ -136,6 +138,7 @@ pub fn usage() -> String {
         "  --pack <dir>         language pack directory (repeatable)",
         "  --reference <file>   English reference snapshot (coverage report)",
         "  --catalog <file>     use a prebuilt .vmsg instead of composing packs",
+        "  --legacy-ja          temporarily redirect vmui/vmappsdk to the ja satellites",
         "  --install-dir <dir>  override the detected VMware installation",
         "",
         "With no options the launcher uses the packs shipped next to it and the",
@@ -311,10 +314,19 @@ fn prepare_catalog(
     let report = catalog.with_extension("report.json");
     let _ = fs::write(report, serde_json::to_vec_pretty(&result.report)?);
 
+    // Default: use VMware's built-in English UI resources and translate them
+    // at runtime.  Japanese satellites are available only as a temporary
+    // compatibility escape hatch for one release.
     let mut resources = BTreeMap::new();
-    for pack in &packs {
-        for (kind, path) in pack.resolve_resources() {
-            resources.insert(kind, path);
+    if options.legacy_ja {
+        for kind in ["vmui", "vmappsdk"] {
+            let candidate = install_dir
+                .join("messages")
+                .join("ja")
+                .join(format!("{kind}-ja.dll"));
+            if candidate.is_file() {
+                resources.insert(kind.to_string(), candidate.display().to_string());
+            }
         }
     }
     Ok(PreparedCatalog {

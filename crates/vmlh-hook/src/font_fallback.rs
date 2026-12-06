@@ -1,9 +1,9 @@
 //! Per-control CJK font fallback.
 //!
-//! Only controls whose text contains CJK glyphs and whose current font is not
-//! CJK-capable are changed.  The original LOGFONT metrics (height, width,
-//! weight, DPI-related fields) are preserved, so dialog layout and DPI stay
-//! untouched.
+//! Static controls and buttons are painted by user32/comctl32 itself, so the
+//! GDI draw hooks never see their text.  This module substitutes a font with
+//! CJK coverage while preserving the original LOGFONT metrics.  Image-only
+//! controls, group boxes and owner-drawn buttons are left untouched.
 
 use std::collections::HashMap;
 use std::ffi::{c_void, OsStr};
@@ -13,12 +13,13 @@ use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, GetObjectW, DEFAULT_CHARSET, HFONT, LOGFONTW,
+    CreateFontIndirectW, GetObjectW, InvalidateRect, DEFAULT_CHARSET, HFONT, LOGFONTW,
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, EnumChildWindows, GetClassNameW, GetWindowTextLengthW, GetWindowTextW,
-    SendMessageW, SetWindowsHookExW, HCBT_ACTIVATE, HHOOK, WH_CBT, WM_GETFONT, WM_SETFONT,
+    CallNextHookEx, EnumChildWindows, GetClassNameW, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowTextW, SendMessageW, SetWindowsHookExW, GWL_STYLE, HCBT_ACTIVATE, HHOOK, WH_CBT,
+    WM_GETFONT, WM_SETFONT, WM_SETTEXT,
 };
 
 static FONT_CACHE: OnceLock<Mutex<HashMap<FontKey, usize>>> = OnceLock::new();
@@ -26,6 +27,18 @@ static CBT_HOOK: AtomicUsize = AtomicUsize::new(0);
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
 type FontKey = (i32, i32, i32, u8, u8);
+
+const BS_TYPEMASK: i32 = 0xF;
+const BS_GROUPBOX: i32 = 0x7;
+const BS_OWNERDRAW: i32 = 0xB;
+const BS_BITMAP: i32 = 0xC;
+const BS_ICON: i32 = 0xD;
+
+const SS_TYPEMASK: i32 = 0x1F;
+const SS_ICON: i32 = 0x03;
+const SS_OWNERDRAW: i32 = 0x0D;
+const SS_BITMAP: i32 = 0x0E;
+const SS_ENHMETAFILE: i32 = 0x0F;
 
 pub unsafe fn install(module: *mut c_void) -> usize {
     if CBT_HOOK.load(Ordering::Relaxed) != 0 {
@@ -45,14 +58,22 @@ pub unsafe fn install(module: *mut c_void) -> usize {
 }
 
 unsafe extern "system" fn cbt_proc(code: i32, wparam: usize, lparam: isize) -> isize {
-    if code == HCBT_ACTIVATE as i32 {
-        apply_dialog(wparam as HWND);
+    if code == HCBT_ACTIVATE as i32 && !crate::dialogs::in_message_box() {
+        let dialog = wparam as HWND;
+        if !dialog.is_null() {
+            // Never mutate a window from inside the CBT callback.  A one-shot
+            // timer applies the font/layout after the dialog has finished its
+            // own activation and WM_INITDIALOG processing.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::layout::schedule(dialog);
+            }));
+        }
     }
     CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
 }
 
 pub unsafe fn apply_dialog(dialog: HWND) {
-    if dialog.is_null() {
+    if dialog.is_null() || crate::dialogs::in_message_box() {
         return;
     }
     apply_to_window(dialog);
@@ -61,15 +82,18 @@ pub unsafe fn apply_dialog(dialog: HWND) {
 
 unsafe extern "system" fn enum_child(child: HWND, _: isize) -> i32 {
     apply_to_window(child);
+    // The dialog's own layout is finished at this point (the CBT callback only
+    // arms a timer), so a per-control width/height repair is safe here.
+    crate::layout::fit_control(child);
     1
 }
 
 pub unsafe fn apply_to_window(window: HWND) {
-    if window.is_null() {
+    if window.is_null() || crate::dialogs::in_message_box() {
         return;
     }
     let class = class_name(window);
-    if !should_adjust(&class) {
+    if should_skip(window, &class) {
         return;
     }
     let length = GetWindowTextLengthW(window);
@@ -81,7 +105,26 @@ pub unsafe fn apply_to_window(window: HWND) {
     if copied <= 0 {
         return;
     }
-    let text = &text[..copied as usize];
+    let text_slice = &text[..copied as usize];
+    // Dialog templates bypass SetWindowTextW; translate their text here so the
+    // text bridge also covers native Static/Button/SysLink controls.  Controls
+    // holding user data (Edit, ComboBox, ListBox) are deliberately excluded.
+    let mut translated: Option<Vec<u16>> = None;
+    if matches!(class.to_ascii_lowercase().as_str(), "static" | "button" | "syslink" | "#32770") {
+        let source = String::from_utf16_lossy(text_slice);
+        if let Some(target) = crate::text_bridge::translate(&source) {
+            let wide: Vec<u16> = OsStr::new(&target)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            SendMessageW(window, WM_SETTEXT, 0, wide.as_ptr() as isize);
+            translated = Some(wide);
+        }
+    }
+    let text = match translated.as_ref() {
+        Some(value) => &value[..value.len().saturating_sub(1)],
+        None => text_slice,
+    };
     if !contains_cjk(text) {
         return;
     }
@@ -127,21 +170,58 @@ pub unsafe fn apply_to_window(window: HWND) {
         cache.insert(key, created as usize);
         created
     };
-    SendMessageW(window, WM_SETFONT, replacement as usize, 1);
+    // Do not repaint synchronously: WM_SETFONT with redraw=FALSE only invalidates
+    // the control, so we never re-enter its WM_PAINT from inside another hook.
+    SendMessageW(window, WM_SETFONT, replacement as usize, 0);
+    InvalidateRect(window, std::ptr::null(), 1);
+    // VMwareStaticLink ignores WM_SETFONT and paints with its own MS Shell Dlg
+    // font.  Rather than leaving a wall of tofu, fall back to the English
+    // source of the same string; the paragraph stays readable.
+    if class.eq_ignore_ascii_case("VMwareStaticLink") {
+        let applied = SendMessageW(window, WM_GETFONT, 0, 0) as HFONT;
+        if !applied.is_null() && !font_has_cjk(applied) {
+            let source_text = String::from_utf16_lossy(text);
+            if let Some(english) = crate::text_bridge::reverse_translate(&source_text) {
+                let wide: Vec<u16> = OsStr::new(&english)
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect();
+                SendMessageW(window, WM_SETTEXT, 0, wide.as_ptr() as isize);
+                crate::log("staticlink_font_fallback_english");
+            }
+        }
+    }
     if !LOGGED.swap(true, Ordering::Relaxed) {
         crate::log(&format!(
-            "font_fallback class={} face={}",
+            "font_fallback class={} from={}",
             class,
             wide_string(current.lfFaceName.as_ptr())
         ));
     }
 }
 
-fn should_adjust(class: &str) -> bool {
-    class.eq_ignore_ascii_case("Edit")
-        || class.eq_ignore_ascii_case("RichEdit")
-        || class.to_ascii_lowercase().starts_with("richedit")
-        || class.eq_ignore_ascii_case("VMwareStaticLink")
+fn should_skip(window: HWND, class: &str) -> bool {
+    let lower = class.to_ascii_lowercase();
+    if lower == "#32770" || lower == "tooltips_class32" || lower == "msctls_statusbar32" {
+        return false;
+    }
+    let style = unsafe { GetWindowLongW(window, GWL_STYLE) };
+    if lower == "button" {
+        let kind = style & BS_TYPEMASK;
+        return kind == BS_GROUPBOX
+            || kind == BS_OWNERDRAW
+            || kind == BS_BITMAP
+            || kind == BS_ICON;
+    }
+    if lower == "static" {
+        let kind = style & SS_TYPEMASK;
+        return kind == SS_ICON
+            || kind == SS_OWNERDRAW
+            || kind == SS_BITMAP
+            || kind == SS_ENHMETAFILE
+            || (SS_TYPEMASK & style) >= 0x10;
+    }
+    false
 }
 
 unsafe fn class_name(window: HWND) -> String {
@@ -159,6 +239,19 @@ fn contains_cjk(text: &[u16]) -> bool {
     })
 }
 
+unsafe fn font_has_cjk(font: HFONT) -> bool {
+    let mut logfont: LOGFONTW = std::mem::zeroed();
+    if GetObjectW(
+        font,
+        std::mem::size_of::<LOGFONTW>() as i32,
+        &mut logfont as *mut LOGFONTW as *mut c_void,
+    ) <= 0
+    {
+        return false;
+    }
+    is_cjk_face(&logfont.lfFaceName)
+}
+
 fn is_cjk_face(face: &[u16; 32]) -> bool {
     let name = wide_string(face.as_ptr());
     ["YaHei", "SimSun", "JhengHei", "MingLiU", "SimHei"]
@@ -166,7 +259,7 @@ fn is_cjk_face(face: &[u16; 32]) -> bool {
         .any(|candidate| name.contains(candidate))
 }
 
-fn preferred_face() -> Vec<u16> {
+pub(crate) fn preferred_face() -> Vec<u16> {
     let traditional = crate::configured_locale()
         .map(|locale| locale.eq_ignore_ascii_case("zh_TW"))
         .unwrap_or(false);

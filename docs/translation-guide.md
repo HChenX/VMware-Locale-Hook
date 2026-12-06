@@ -6,7 +6,7 @@
 packs/<locale>/
   pack.json           # 元数据
   strings/*.jsonl     # 翻译条目
-  resources/          # 可选：vmui-*.dll、vmappsdk-*.dll
+  text-map.json       # 运行时文本桥映射
   glossary.json       # 可选：术语表
 ```
 
@@ -79,24 +79,26 @@ vmlh build --pack packs/zh_CN --reference reference.json --out build/zh_CN.vmsg
 
 ## 旧版资源界面
 
-首选项页签、虚拟网络编辑器等界面使用资源 DLL 或硬编码文本，需要额外两步：
+首选项页签、虚拟网络编辑器等界面使用编译进程序的英文对话框/菜单/字符串表；不再重建或替换
+任何 VMware DLL。流程：
 
 ```powershell
-# 1. 从官方日文资源重建字符串表（只翻译字符串表，保留对话框/图标/XUI）
-python scripts/localize_resources.py --source <...>/messages/ja/vmappsdk-ja.dll \
-    --name vmappsdk --locale zh_CN --only strings \
-    --output packs/zh_CN/resources/vmappsdk-zh_CN.dll \
-    --cache build/res-cache-zh_CN.json --work build/res-zh_CN
+# 1. 用 MinGW windres 转储英文资源（仅开发期需要）
+windres -i "C:\Program Files\VMware\VMware Workstation\vmware.exe" -o build/vmware-en.rc
+windres -i "C:\Program Files\VMware\VMware Workstation\vmapputil.dll" -o build/vmapputil-en.rc
 
-# 2. 生成旧版界面文本桥映射
-python scripts/build_text_map.py --locale zh_CN --reference reference.json \
-    --pack packs/zh_CN --resource-cache build/res-cache-zh_CN.json \
-    --out packs/zh_CN/text-map.json
+# 2. 提取英文 UI 原文
+python scripts/extract_ui.py --rc "vmware.exe=build/vmware-en.rc" \
+  --rc "vmapputil.dll=build/vmapputil-en.rc" --out build/reference-ui-en.json
+
+# 3. 写入 channel: "ui" 的条目（不进入 vmsg）
+python scripts/add_ui_translations.py
+python scripts/fix_known_terms.py     # 重新生成 text-map.json
 ```
 
-`--only strings` 只替换字符串表，避免重编译对话框模板带来的兼容风险；对话框内的日文文本由
-`text-map.json` 在绘制边界翻译。`--only dialogs` 可用于填充缓存，但不要把生成的完整资源 DLL
-直接作为运行资源。
+`channel: "ui"` 的条目只进入运行时文本桥；`channel: "catalog"` 才进入 `vmware.vmsg`。
+对话框模板中的英文在激活后由 Hook 翻译，因此不再需要 `localize_resources.py` 或
+`packs/*/resources`。
 
 ## 审校建议
 
@@ -104,4 +106,26 @@ python scripts/build_text_map.py --locale zh_CN --reference reference.json \
 - 保持 VMware 产品名与技术名（VMware Tools、ESXi、vSphere、USB、TPM 等）不变；
 - 简体中文使用大陆术语，繁体中文使用台湾术语；
 - 检查长度是否导致按钮/标签截断；
-- 修改后重新执行 `vmlh check --strict` 与 `vmlh build`。
+- 修改后重新执行 `vmlh check --strict`、`vmlh audit --strict` 与 `vmlh build`。
+
+## 自动审校
+
+`scripts/audit.py` 检查占位符、品牌词、术语、同源多译、长度、纯 ASCII 未翻译、日文假名/替换字符、
+text-map 与 catalog 冲突等：
+
+```powershell
+python scripts/audit.py --pack packs/zh_CN --locale zh_CN \
+  --reference build/reference-current.json --text-map packs/zh_CN/text-map.json \
+  --json-out build/audit-zh_CN.json --markdown-out build/audit-zh_CN.md --strict
+```
+
+当前 zh_CN / zh_TW 均为 **0 error / 0 warning**（7035 条，含 123 条 `ui` 条目）。已修正的典型问题：
+
+- “VMware Workstation”被机器翻译成“VMware 工作站”；
+- “guest operating system”被译成“客户操作系统”（统一为“客户机操作系统”）；
+- 同源多译（&Password:、&User name:、&Scan for Virtual Machines...、Suspended、&Remove）；
+- 一条整段未翻译的 `msg.vmhs.maxOpenVMs`。
+
+`scripts/fix_known_terms.py` 是可复现的术语修正脚本。人工审校仍建议以它产出的审计报告为入口，
+修改 pack 后重跑 `--strict`；当前 `reviewed` 比例仍较低（约 1–2%），发布前应优先把
+UI 实际使用到的条目提升为 `reviewed`。

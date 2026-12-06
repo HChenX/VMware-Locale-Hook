@@ -46,7 +46,9 @@ windows-sys = { version = "0.59", features = [
 opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
+# The hook DLL catches panics at every FFI entry point and must never unwind
+# into VMware; abort would turn a recoverable hook failure into a process crash.
+panic = "unwind"
 strip = "symbols"
 
 [profile.release.package.vmlh-hook]
