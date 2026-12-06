@@ -18,10 +18,13 @@
   "priority": 100,
   "sourceLanguage": "en",
   "catalog": "vmware.vmsg",
-  "resources": {},
+  "resources": {
+    "vmui": "resources/vmui-zh_CN.dll",
+    "vmappsdk": "resources/vmappsdk-zh_CN.dll"
+  },
   "license": "CC-BY-SA-4.0",
   "authors": [
     "VMLH contributors"
   ],
-  "notes": "Machine translation with terminology glossary; human review welcome."
+  "notes": "Machine translation + reviewed overrides; resource strings and legacy UI bridge included."
 }

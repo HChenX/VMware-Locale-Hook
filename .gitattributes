@@ -4,3 +4,4 @@
 *.cmd text eol=crlf
 *.jsonl text eol=lf
 *.py text eol=lf
+*.dll binary

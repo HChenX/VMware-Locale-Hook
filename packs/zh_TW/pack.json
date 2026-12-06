@@ -18,10 +18,13 @@
   "priority": 100,
   "sourceLanguage": "en",
   "catalog": "vmware.vmsg",
-  "resources": {},
+  "resources": {
+    "vmui": "resources/vmui-zh_TW.dll",
+    "vmappsdk": "resources/vmappsdk-zh_TW.dll"
+  },
   "license": "CC-BY-SA-4.0",
   "authors": [
     "VMLH contributors"
   ],
-  "notes": "Converted from the Simplified Chinese seed with Taiwan terminology; review welcome."
+  "notes": "Converted from the zh_CN seed with Taiwan terminology; resource strings and legacy UI bridge included."
 }

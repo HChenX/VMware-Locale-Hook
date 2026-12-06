@@ -69,6 +69,7 @@ struct HookSidecar {
     pack_dir: String,
     log_dir: String,
     resources: BTreeMap<String, String>,
+    text_map: String,
 }
 
 #[derive(Debug)]
@@ -76,6 +77,7 @@ struct PreparedCatalog {
     catalog: PathBuf,
     locale: String,
     resources: BTreeMap<String, String>,
+    text_map: Option<PathBuf>,
 }
 
 /// Entry point used by the binary.
@@ -201,6 +203,7 @@ fn launch(options: LaunchOptions) -> Result<i32> {
                 catalog,
                 locale: locale.clone(),
                 resources: BTreeMap::new(),
+                text_map: None,
             }
         }
         None => prepare_catalog(&install_dir, &locale, &options, &config)?,
@@ -286,6 +289,10 @@ fn prepare_catalog(
         }
     };
 
+    let text_map = pack_dirs
+        .iter()
+        .map(|directory| directory.join("text-map.json"))
+        .find(|path| path.is_file());
     let result = compose(&packs, reference.as_ref());
     let version = sanitize_component(&product_version(install_dir));
     let directory = data_root().join("cache").join(version);
@@ -314,6 +321,7 @@ fn prepare_catalog(
         catalog,
         locale: locale.to_string(),
         resources,
+        text_map,
     })
 }
 
@@ -342,6 +350,11 @@ fn write_sidecars(hook_dll: &Path, prepared: &PreparedCatalog) -> Result<()> {
             .unwrap_or_default(),
         log_dir: log_dir().display().to_string(),
         resources: prepared.resources.clone(),
+        text_map: prepared
+            .text_map
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default(),
     };
     let bytes = serde_json::to_vec_pretty(&sidecar)?;
     // Primary location: next to the hook DLL (the DLL reads it when environment

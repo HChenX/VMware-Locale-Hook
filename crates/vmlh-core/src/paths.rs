@@ -71,12 +71,12 @@ pub fn plan_redirect(request: &str, config: &HookConfig) -> Option<Redirect> {
         return None;
     };
     let (tag, file) = rest.split_once('\\')?;
-    if !is_valid_locale_segment(tag) || file.is_empty() {
+    if !is_valid_locale_segment(tag) || file.is_empty() || file.contains('\\') {
         return None;
     }
 
     let file_lower = file.to_ascii_lowercase();
-    if file_lower == "vmware.vmsg" {
+    if file_lower.ends_with(".vmsg") {
         if config.force_catalog || tag.eq_ignore_ascii_case(&config.locale) {
             if config.catalog.is_empty() {
                 return None;
@@ -148,6 +148,14 @@ mod tests {
             plan_redirect("C:\\messages\\..\\evil\\vmware.vmsg", &cfg),
             None
         );
+    }
+
+    #[test]
+    fn maps_any_catalog_name_inside_locale_directory() {
+        let request = "C:\\fixtures\\vmware\\messages\\zh_CN\\(null).vmsg";
+        assert_eq!(plan_redirect(request, &config()), Some(Redirect::Catalog));
+        let request = "C:\\fixtures\\vmware\\messages\\zh_CN\\vmnetcfg.vmsg";
+        assert_eq!(plan_redirect(request, &config()), Some(Redirect::Catalog));
     }
 
     #[test]

@@ -77,6 +77,27 @@ vmlh build --pack packs/zh_CN --reference reference.json --out build/zh_CN.vmsg
 翻译脚本使用公开翻译接口，需要网络；它会保护格式参数、转义和快捷键，应用术语表，
 并缓存结果以支持中断续跑。输出是可用的机器翻译初稿，建议人工复核后将状态改为 `reviewed`。
 
+## 旧版资源界面
+
+首选项页签、虚拟网络编辑器等界面使用资源 DLL 或硬编码文本，需要额外两步：
+
+```powershell
+# 1. 从官方日文资源重建字符串表（只翻译字符串表，保留对话框/图标/XUI）
+python scripts/localize_resources.py --source <...>/messages/ja/vmappsdk-ja.dll \
+    --name vmappsdk --locale zh_CN --only strings \
+    --output packs/zh_CN/resources/vmappsdk-zh_CN.dll \
+    --cache build/res-cache-zh_CN.json --work build/res-zh_CN
+
+# 2. 生成旧版界面文本桥映射
+python scripts/build_text_map.py --locale zh_CN --reference reference.json \
+    --pack packs/zh_CN --resource-cache build/res-cache-zh_CN.json \
+    --out packs/zh_CN/text-map.json
+```
+
+`--only strings` 只替换字符串表，避免重编译对话框模板带来的兼容风险；对话框内的日文文本由
+`text-map.json` 在绘制边界翻译。`--only dialogs` 可用于填充缓存，但不要把生成的完整资源 DLL
+直接作为运行资源。
+
 ## 审校建议
 
 - 优先审校主窗口、首选项、新建虚拟机向导、快照与错误对话框；

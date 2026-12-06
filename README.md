@@ -8,7 +8,9 @@ VMware 的数字签名与升级。
 
 ## 特性
 
-- Hook 语言目录读取：重定向 `messages/<locale>/vmware.vmsg`，不修改安装目录。
+- Hook 语言资源读取：重定向 `messages/<locale>/*.vmsg` 与语言资源 DLL，不修改安装目录。
+- 覆盖二级界面：注入 `vmnetcfg.exe` 等 UI 子进程，并为缺少中文资源 DLL 的旧版界面提供运行时文本桥。
+- 中文字形修复：为旧版 Win32/XUI 控件替换 CJK 字体，避免方框字。
 - 任意语言：语言包与代码分离，支持叠加、优先级和回退。
 - 无感启动：安装后双击桌面快捷方式即可，不带控制台窗口，也无需手动传参数。
 - 自动定位：从注册表读取 VMware 安装路径与版本，不依赖固定安装目录。
@@ -24,7 +26,10 @@ VMware 启动时按 `--locale <tag>` 查找 `messages/<tag>/vmware.vmsg`，并�
 1. 合并语言包，写入用户数据目录下的缓存；
 2. 用 `ShellExecuteEx` 正常启动 `vmware.exe --locale <tag>`；
 3. 立即注入 Hook DLL，对 `CreateFileW` / `GetFileAttributesW` / `LoadLibraryExW` 做后缀匹配，
-   把语言资源请求改写到缓存或语言包资源。
+   把语言资源请求改写到缓存或语言包资源；
+4. 在 `vmware.exe` 创建 UI 子进程时注入同一 Hook，并为其补充目标 locale；
+5. 对通过资源 DLL 或硬编码文本显示的旧版界面，在窗口文本 / GDI 绘制边界应用文本桥，
+   同时对 CJK 文本切换到可显示中文的字体。
 
 配置通过 Hook DLL 旁的 `vmlh-hook.json` 传递（同时写入用户数据目录作为后备），因此不依赖环境变量继承。
 
@@ -40,9 +45,12 @@ crates/
 packs/
   zh_CN            简体中文语言包
   zh_TW            繁体中文语言包
-scripts/           构建、安装、冒烟测试与翻译辅助脚本
+scripts/           构建、安装、冒烟测试、资源本地化与翻译辅助脚本
 docs/              架构、兼容性与翻译说明
 ```
+
+语言包内的 `resources/` 放置可选的 `vmui-*.dll` / `vmappsdk-*.dll`，`text-map.json`
+是旧版界面文本桥使用的“原文 -> 译文”映射。
 
 ## 构建
 
@@ -167,13 +175,25 @@ cargo test -p vmlh-core
 vmlh-hook-harness "<path>/messages/zh_CN/vmware.vmsg"
 ```
 
+## 旧版界面与资源
+
+部分 VMware 界面（例如首选项页签、虚拟网络编辑器）不读取 `vmware.vmsg`，而是使用资源 DLL
+或编译进程序的英文文本。语言包通过以下方式覆盖它们：
+
+- `resources/vmappsdk-*.dll`：从官方语言资源重建的资源 DLL，只替换字符串表，保留图标、XUI 布局和对话框；
+- `text-map.json`：由英文参考、翻译目录和资源译文生成的“原文 -> 译文”映射，Hook 在
+  `SetWindowText` / `DrawText` 等边界替换；
+- 字体回退：旧版控件使用 `MS Shell Dlg 2` 时，绘制阶段临时选择支持 CJK 的字体。
+
+生成资源 DLL 的脚本为 `scripts/localize_resources.py`，需要 MinGW 与包含日文资源的 VMware 安装；
+翻译映射由 `scripts/build_text_map.py` 生成。仓库中已包含生成结果，普通构建无需重复生成。
+
 ## 已知限制
 
 - 只支持 64 位 Windows 与 64 位 VMware Workstation。
 - 语言在 VMware 启动时加载，切换语言需要重启 VMware。
-- 未通过消息系统输出的少量硬编码文本不会翻译。
-- 不随附翻译后的 `vmui-*.dll` / `vmappsdk-*.dll`，相关对话框/菜单资源回退英文。
-- 只注入主进程；辅助进程暂不注入。
+- 极少数完全硬编码且未命中映射表的文本仍会保留原文。
+- 旧版 XUI 控件的宽度按原文设计，个别较长的中文标签可能被截断；可通过缩短该词条译文规避。
 - 运行目录应位于正常用户可写、非低完整性标签的位置；低完整性目录会导致 VMware 自身日志初始化失败。
 
 ## 许可

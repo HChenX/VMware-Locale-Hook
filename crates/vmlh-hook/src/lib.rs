@@ -19,6 +19,12 @@ use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, INVALID_
 use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
+mod child;
+mod font;
+mod gdi_text;
+mod locale_hook;
+mod text_bridge;
+
 type CreateFileWFn = unsafe extern "system" fn(
     *const u16,
     u32,
@@ -139,6 +145,16 @@ unsafe fn config_from_sidecar(module: HMODULE) -> Option<(HookConfig, String)> {
     Some((config, parsed.log_dir))
 }
 
+fn module_path(module: HMODULE) -> PathBuf {
+    let mut buffer = vec![0u16; 32768];
+    let length =
+        unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 {
+        return PathBuf::new();
+    }
+    PathBuf::from(String::from_utf16_lossy(&buffer[..length]))
+}
+
 unsafe fn initialize(module: HMODULE) {
     let env_abi = std::env::var("VMLH_HOOK_ABI").ok();
     let (config, log_directory) = if env_abi.as_deref() == Some("1") {
@@ -154,12 +170,13 @@ unsafe fn initialize(module: HMODULE) {
     };
     let _ = LOG_DIRECTORY.set(log_directory);
     let _ = CONFIG.set(config);
+    text_bridge::load_default(module);
 
     let mut installed = 0usize;
-    for module in ["kernelbase.dll", "kernel32.dll"] {
+    for dll in ["kernelbase.dll", "kernel32.dll"] {
         if ORIGINAL_CREATE_FILE.load(Ordering::Relaxed) == 0 {
             if let Ok(original) =
-                MinHook::create_hook_api(module, "CreateFileW", create_file_w as *mut c_void)
+                MinHook::create_hook_api(dll, "CreateFileW", create_file_w as *mut c_void)
             {
                 ORIGINAL_CREATE_FILE.store(original as usize, Ordering::Relaxed);
                 installed += 1;
@@ -167,7 +184,7 @@ unsafe fn initialize(module: HMODULE) {
         }
         if ORIGINAL_GET_ATTRIBUTES.load(Ordering::Relaxed) == 0 {
             if let Ok(original) = MinHook::create_hook_api(
-                module,
+                dll,
                 "GetFileAttributesW",
                 get_file_attributes_w as *mut c_void,
             ) {
@@ -177,16 +194,21 @@ unsafe fn initialize(module: HMODULE) {
         }
         if ORIGINAL_LOAD_LIBRARY.load(Ordering::Relaxed) == 0 {
             if let Ok(original) =
-                MinHook::create_hook_api(module, "LoadLibraryExW", load_library_ex_w as *mut c_void)
+                MinHook::create_hook_api(dll, "LoadLibraryExW", load_library_ex_w as *mut c_void)
             {
                 ORIGINAL_LOAD_LIBRARY.store(original as usize, Ordering::Relaxed);
                 installed += 1;
             }
         }
-        if installed >= 3 {
-            break;
-        }
     }
+    let file_hooks = installed;
+    let hook_path = module_path(module);
+    let font_hooks = font::install();
+    let text_hooks = gdi_text::install();
+    let bridge_hooks = text_bridge::install();
+    let locale_hooks = locale_hook::install();
+    let child_hook = child::install(&hook_path) as usize;
+    installed += font_hooks + text_hooks + bridge_hooks + locale_hooks + child_hook;
     if installed == 0 {
         log("hook_install_failed: no API could be hooked");
         return;
@@ -196,7 +218,7 @@ unsafe fn initialize(module: HMODULE) {
         return;
     }
     log(&format!(
-        "hook_install_ok installed={installed} locale={} catalog={}",
+        "hook_install_ok installed={installed} file={file_hooks} font={font_hooks} text={text_hooks} bridge={bridge_hooks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
         CONFIG
             .get()
             .map(|config| config.locale.as_str())
@@ -355,7 +377,7 @@ unsafe fn is_locale_directory(path: *const u16) -> bool {
     !rest.is_empty() && !rest.contains('\\') && rest.eq_ignore_ascii_case(&config.locale)
 }
 
-unsafe fn wide_string(pointer: *const u16) -> String {
+pub(crate) unsafe fn wide_string(pointer: *const u16) -> String {
     if pointer.is_null() {
         return String::new();
     }
@@ -395,7 +417,11 @@ fn log_file() -> Option<&'static Mutex<File>> {
     LOG.get()
 }
 
-fn log(message: &str) {
+pub(crate) fn configured_locale() -> Option<String> {
+    CONFIG.get().map(|config| config.locale.clone())
+}
+
+pub(crate) fn log(message: &str) {
     let Some(file) = log_file() else {
         return;
     };
