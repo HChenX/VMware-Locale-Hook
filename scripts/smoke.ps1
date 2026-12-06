@@ -12,7 +12,7 @@ function Resolve-InstallDir {
         try {
             $value = (Get-ItemProperty -Path $key -ErrorAction Stop).InstallPath
             if ($value) {
-                $candidate = $value.TrimEnd('\\', '/')
+                $candidate = $value.TrimEnd('\', '/')
                 if (Test-Path (Join-Path $candidate 'vmware.exe')) { return $candidate }
             }
         } catch { }
