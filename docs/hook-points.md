@@ -34,6 +34,8 @@
 
 - 使用 `SetTimer` 延迟布局，`ShowWindow`、`SetWindowPos`、`CreateWindowExW` 和 `SetWindowText` 触发布局。
 - 标准控件按真实字体测量，右对齐标签向左扩展，超宽文本换行并下移后续行；对话框限制在 work area。
+- Static 与 GroupBox 在 Win32 中是兄弟窗口；换行宽度会限制到所属 GroupBox 内部，避免最后一个字画到分组框外。
+- 延迟布局结束时对整个对话框做一次 InvalidateRect，清除控件收缩/移动后留下的旧字形像素；不强制同步重绘。
 - 对话框扩展只处理超过 64px 的真实溢出，忽略右/下锚定控件的窗口边框/滚动条偏差；布局期间调用
   SetWindowPos/ShowWindow 不会再次调度布局；同一对话框最多扩展 3 次，防止自触发循环和持续变大。
 - 布局只做一次延迟修复，不在 ShowWindow/SetWindowPos 内同步强制重绘，也不对每次 Button/Static

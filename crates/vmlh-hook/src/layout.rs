@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use crate::font_util::contains_cjk;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, DeleteDC, DrawTextW, GetStockObject, GetTextExtentPoint32W, SelectObject,
-    DEFAULT_GUI_FONT,
+    CreateCompatibleDC, DeleteDC, DrawTextW, GetStockObject, GetTextExtentPoint32W, InvalidateRect,
+    SelectObject, DEFAULT_GUI_FONT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetClientRect, GetParent, GetWindow,
@@ -115,7 +115,11 @@ pub unsafe fn run_now(dialog: HWND) {
     crate::window_registry::repair_nested_pages(dialog);
     crate::font_fallback::apply_dialog(dialog);
     expand_dialog(dialog);
-    crate::window_registry::fix_right_buttons(dialog);
+    // A resized Static/Button can leave glyph pixels behind in the area the
+    // control no longer covers.  Invalidate the whole dialog once at the end of
+    // the deferred pass so those stale pixels are erased without a synchronous
+    // or multi-pass forced repaint.
+    InvalidateRect(dialog, std::ptr::null(), 1);
 }
 
 unsafe extern "system" fn timer_dialog(dialog: HWND, _: u32, _: usize, _: u32) {
@@ -219,7 +223,15 @@ pub unsafe fn fit_control(window: HWND) {
         return;
     }
     let desired = measured.saturating_add(padding);
-    let available = (client.right - baseline.left - 8).max(0);
+    // A control can be a sibling of its GroupBox.  Clamp to the containing
+    // group's interior instead of the dialog client edge, otherwise a wrapped
+    // paragraph paints its last character over/outside the group border.
+    let group = group_bounds(parent, window, current);
+    let mut max_right = client.right - 4;
+    if let Some(group) = group {
+        max_right = max_right.min(group.right - 4);
+    }
+    let available = (max_right - baseline.left).max(0);
 
     // VMwareStaticLink wraps internally but keeps the template height. Grow it
     // vertically and push the following rows down.
@@ -257,7 +269,7 @@ pub unsafe fn fit_control(window: HWND) {
 
     // Long static paragraphs: wrap inside the available width, grow height and
     // push following rows down. Do not clip the translation.
-    if lower == "static" && available > 40 && desired > available + 4 {
+    if lower == "static" && available > 40 && (desired > available + 4 || width > available + 2) {
         let target_width = available.min(desired.max(width));
         if let Some(wrapped) = wrapped_height(window, font, text, target_width) {
             let new_height = wrapped.max(height);
@@ -271,7 +283,7 @@ pub unsafe fn fit_control(window: HWND) {
             } else if kind == SS_CENTER {
                 x = baseline.left - (target_width - width) / 2;
             }
-            x = x.max(4).min((client.right - target_width - 4).max(4));
+            x = x.max(4).min((max_right - target_width - 4).max(4));
             SetWindowPos(
                 window,
                 std::ptr::null_mut(),
@@ -342,8 +354,8 @@ pub unsafe fn fit_control(window: HWND) {
         }
     }
     let mut target_width = desired;
-    if x + target_width > client.right - 4 {
-        let limit = (client.right - 4 - x).max(width + 4);
+    if x + target_width > max_right {
+        let limit = (max_right - x).max(width + 4);
         target_width = limit.min(target_width);
     }
     if target_width <= width + 2 {
@@ -400,6 +412,36 @@ unsafe fn record_applied(window: HWND, rect: RECT) {
             state.1 = rect;
         }
     });
+}
+
+/// Find the smallest visible GroupBox sibling that encloses the control.
+/// GroupBoxes and their contents are siblings in Win32, so parent-client
+/// clamping alone lets a paragraph overrun the visual group border.
+unsafe fn group_bounds(parent: HWND, window: HWND, current: RECT) -> Option<RECT> {
+    let mut child = GetWindow(parent, GW_CHILD);
+    let mut best: Option<RECT> = None;
+    let mut best_area = i32::MAX;
+    while !child.is_null() {
+        if child != window && IsWindowVisible(child) != 0 {
+            let style = GetWindowLongW(child, GWL_STYLE);
+            if style & BS_TYPEMASK == BS_GROUPBOX {
+                let group = window_rect_in_parent(child, parent);
+                if current.left >= group.left - 8
+                    && current.top >= group.top - 2
+                    && current.right <= group.right + 32
+                    && current.bottom <= group.bottom + 4
+                {
+                    let area = (group.right - group.left) * (group.bottom - group.top);
+                    if area > 0 && area < best_area {
+                        best_area = area;
+                        best = Some(group);
+                    }
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    best
 }
 
 unsafe fn window_rect_in_parent(window: HWND, parent: HWND) -> RECT {

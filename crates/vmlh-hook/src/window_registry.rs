@@ -12,9 +12,8 @@ use std::collections::HashMap;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, MapWindowPoints};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetClientRect, GetParent, GetWindow, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, IsWindowVisible, SetWindowPos, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOSIZE,
+    GetClassNameW, GetParent, GetWindow, GetWindowRect, IsWindowVisible, SetWindowPos, GW_CHILD,
+    GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOSIZE,
 };
 
 thread_local! {
@@ -59,7 +58,6 @@ pub unsafe fn discover_show(window: HWND) {
         });
         repair_nested_pages(window);
         crate::layout::schedule(window);
-        fix_right_buttons(window);
     }
 }
 
@@ -102,7 +100,6 @@ pub unsafe fn discover_geometry(window: HWND) {
     });
     if changed {
         crate::layout::schedule(window);
-        fix_right_buttons(window);
     }
 }
 
@@ -207,67 +204,4 @@ unsafe fn class_name(window: HWND) -> String {
     let mut buffer = [0u16; 128];
     let length = GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32);
     String::from_utf16_lossy(&buffer[..length.max(0) as usize])
-}
-
-pub unsafe fn fix_right_buttons(dialog: HWND) {
-    let Some(_guard) = enter_busy() else {
-        return;
-    };
-    let mut client: RECT = std::mem::zeroed();
-    if GetClientRect(dialog, &mut client) == 0 {
-        return;
-    }
-    let mut button = GetWindow(dialog, GW_CHILD);
-    while !button.is_null() {
-        if IsWindowVisible(button) != 0 && class_name(button).eq_ignore_ascii_case("Button") {
-            let length = GetWindowTextLengthW(button);
-            if length > 0 && length < 256 {
-                let mut text = vec![0u16; length as usize + 1];
-                let copied = GetWindowTextW(button, text.as_mut_ptr(), text.len() as i32);
-                if copied > 0 {
-                    let text = String::from_utf16_lossy(&text[..copied as usize]);
-                    if text.chars().any(is_cjk) {
-                        let rect = rect_in_parent(button, dialog);
-                        let width = rect.right - rect.left;
-                        let height = rect.bottom - rect.top;
-                        let mut estimate = 20.0f32;
-                        for ch in text.chars() {
-                            if ch == '&' {
-                                continue;
-                            }
-                            if is_cjk(ch) {
-                                estimate += height as f32 * 0.36;
-                            } else if ch == ' ' {
-                                estimate += height as f32 * 0.12;
-                            } else {
-                                estimate += height as f32 * 0.22;
-                            }
-                        }
-                        let desired = estimate.ceil() as i32;
-                        if desired > width + 4 && rect.right >= client.right - 32 {
-                            let x = (rect.right - desired).max(4);
-                            let target = (rect.right - x).max(width + 4);
-                            SetWindowPos(
-                                button,
-                                std::ptr::null_mut(),
-                                x,
-                                rect.top,
-                                target,
-                                height,
-                                SWP_NOZORDER | SWP_NOACTIVATE,
-                            );
-                            crate::log(&format!(
-                                "right_button_fit text={text:?} width={width} -> {target}"
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        button = GetWindow(button, GW_HWNDNEXT);
-    }
-}
-
-fn is_cjk(ch: char) -> bool {
-    matches!(ch, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}')
 }

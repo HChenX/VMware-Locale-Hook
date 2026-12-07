@@ -106,6 +106,15 @@ unsafe extern "system" fn draw_text_w(
         Some(buffer) => (buffer.as_ptr(), -1),
         None => (text, count),
     };
+    // Static controls sometimes draw with DT_NOCLIP.  With a wider CJK
+    // substitute font the last glyph can then appear outside the control's
+    // rect.  Keep the clip when we substituted the text; the layout pass has
+    // already sized the control.
+    let format = if !rect.is_null() && contains_cjk(pointer, length) {
+        format & !0x0100
+    } else {
+        format
+    };
     with_cjk_font(dc, pointer, length, || original(dc, pointer, length, rect, format))
 }
 
@@ -132,6 +141,11 @@ unsafe extern "system" fn draw_text_ex_w(
     let (pointer, length) = match &translated {
         Some(buffer) => (buffer.as_ptr(), -1),
         None => (text, count),
+    };
+    let format = if !rect.is_null() && contains_cjk(pointer, length) {
+        format & !0x0100
+    } else {
+        format
     };
     with_cjk_font(dc, pointer, length, || {
         original(dc, pointer, length, rect, format, params)
@@ -183,6 +197,11 @@ unsafe extern "system" fn ext_text_out_w(
     let (pointer, length) = match &translated {
         Some(buffer) => (buffer.as_ptr(), (buffer.len() - 1) as u32),
         None => (text, count),
+    };
+    let options = if !rect.is_null() && contains_cjk(pointer, length as i32) {
+        options | 0x0004 // ETO_CLIPPED
+    } else {
+        options
     };
     with_cjk_font(dc, pointer, length as i32, || {
         original(dc, x, y, options, rect, pointer, length, dx)
