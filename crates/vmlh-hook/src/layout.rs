@@ -16,11 +16,10 @@ use windows_sys::Win32::Graphics::Gdi::{
     SelectObject, DEFAULT_GUI_FONT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetClientRect, GetParent, GetWindow,
-    GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    IsWindowVisible, KillTimer, SendMessageW, SetTimer, SetWindowLongW,
-    SetWindowPos, SystemParametersInfoW, GWL_STYLE, GW_CHILD, GW_HWNDNEXT, SPI_GETWORKAREA,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, WM_GETFONT,
+    GetClassNameW, GetClientRect, GetParent, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, IsWindowVisible, KillTimer, SendMessageW, SetTimer,
+    SetWindowLongW, SetWindowPos, SystemParametersInfoW, GWL_STYLE, GW_CHILD, GW_HWNDNEXT,
+    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, WM_GETFONT,
 };
 
 const TIMER_ID: usize = 0x4C48;
@@ -152,20 +151,13 @@ pub unsafe fn fit_control(window: HWND) {
     let style = GetWindowLongW(window, GWL_STYLE);
     if lower == "button" {
         let kind = style & BS_TYPEMASK;
-        if matches!(
-            kind,
-            BS_GROUPBOX | BS_OWNERDRAW | BS_BITMAP | BS_ICON
-        ) {
+        if matches!(kind, BS_GROUPBOX | BS_OWNERDRAW | BS_BITMAP | BS_ICON) {
             return;
         }
     }
     if lower == "static" {
         let kind = style & SS_TYPEMASK;
-        if matches!(
-            kind,
-            SS_ICON | SS_OWNERDRAW | SS_BITMAP | SS_ENHMETAFILE
-        ) || kind >= 0x10
-        {
+        if matches!(kind, SS_ICON | SS_OWNERDRAW | SS_BITMAP | SS_ENHMETAFILE) || kind >= 0x10 {
             return;
         }
     }
@@ -191,8 +183,7 @@ pub unsafe fn fit_control(window: HWND) {
     let mut font =
         SendMessageW(window, WM_GETFONT, 0, 0) as windows_sys::Win32::Graphics::Gdi::HFONT;
     if font.is_null() {
-        font = SendMessageW(parent, WM_GETFONT, 0, 0)
-            as windows_sys::Win32::Graphics::Gdi::HFONT;
+        font = SendMessageW(parent, WM_GETFONT, 0, 0) as windows_sys::Win32::Graphics::Gdi::HFONT;
     }
     if font.is_null() {
         font = GetStockObject(DEFAULT_GUI_FONT) as windows_sys::Win32::Graphics::Gdi::HFONT;
@@ -218,7 +209,7 @@ pub unsafe fn fit_control(window: HWND) {
         return;
     }
     let padding = margin_for(&lower, style);
-    let measured = measure_text(window, font, text);
+    let measured = measure_text(font, text);
     if measured <= 0 {
         return;
     }
@@ -241,7 +232,7 @@ pub unsafe fn fit_control(window: HWND) {
         } else {
             width
         };
-        if let Some(wrapped) = wrapped_height(window, font, text, target_width) {
+        if let Some(wrapped) = wrapped_height(font, text, target_width) {
             if wrapped > height + 2 {
                 SetWindowPos(
                     window,
@@ -271,7 +262,7 @@ pub unsafe fn fit_control(window: HWND) {
     // push following rows down. Do not clip the translation.
     if lower == "static" && available > 40 && (desired > available + 4 || width > available + 2) {
         let target_width = available.min(desired.max(width));
-        if let Some(wrapped) = wrapped_height(window, font, text, target_width) {
+        if let Some(wrapped) = wrapped_height(font, text, target_width) {
             let new_height = wrapped.max(height);
             let kind = style & SS_TYPEMASK;
             if kind == SS_SIMPLE {
@@ -387,9 +378,7 @@ pub unsafe fn fit_control(window: HWND) {
 unsafe fn baseline_for(window: HWND, current: RECT) -> RECT {
     BASELINES.with(|map| {
         let mut map = map.borrow_mut();
-        let state = map
-            .entry(window as isize)
-            .or_insert((current, current));
+        let state = map.entry(window as isize).or_insert((current, current));
         let changed = (state.1.left - current.left).abs() > 1
             || (state.1.top - current.top).abs() > 1
             || (state.1.right - current.right).abs() > 1
@@ -473,11 +462,7 @@ unsafe fn window_rect_in_parent(window: HWND, parent: HWND) -> RECT {
     }
 }
 
-unsafe fn measure_text(
-    _window: HWND,
-    font: windows_sys::Win32::Graphics::Gdi::HFONT,
-    text: &[u16],
-) -> i32 {
+unsafe fn measure_text(font: windows_sys::Win32::Graphics::Gdi::HFONT, text: &[u16]) -> i32 {
     // A window DC can carry a world transform left by a custom control's
     // painting code, which makes GetTextExtentPoint32W report absurdly small
     // widths (and causes clipped buttons).  Measure on a fresh memory DC.
@@ -504,7 +489,6 @@ unsafe fn measure_text(
 }
 
 unsafe fn wrapped_height(
-    _window: HWND,
     font: windows_sys::Win32::Graphics::Gdi::HFONT,
     text: &[u16],
     width: i32,
@@ -684,12 +668,8 @@ pub unsafe fn expand_dialog(dialog: HWND) {
         return;
     }
     let mut work: RECT = std::mem::zeroed();
-    let has_work = SystemParametersInfoW(
-        SPI_GETWORKAREA,
-        0,
-        &mut work as *mut RECT as *mut _,
-        0,
-    ) != 0;
+    let has_work =
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut RECT as *mut _, 0) != 0;
     let max_width = if has_work {
         (work.right - work.left).saturating_sub(24)
     } else {

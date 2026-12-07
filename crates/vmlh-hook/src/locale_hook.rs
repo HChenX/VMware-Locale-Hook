@@ -66,7 +66,8 @@ unsafe extern "system" fn msg_set_locale(locale: *const u8) -> i32 {
     if !LOGGED_SET.swap(true, Ordering::Relaxed) {
         crate::log(&format!("msg_set_locale arg={value:?}"));
     }
-    original(locale)
+    let forced = LOCALE_C.get().map_or(locale, |locale| locale.as_ptr());
+    original(forced)
 }
 
 unsafe extern "system" fn get_user_language() -> *const u8 {

@@ -37,6 +37,7 @@ if ($Release) {
     cargo +stable-x86_64-pc-windows-gnu build --target $target
     $out = Join-Path $root "target\$target\debug"
 }
+if ($LASTEXITCODE -ne 0) { throw ('cargo build failed with exit code ' + $LASTEXITCODE) }
 Write-Host ''
 Write-Host ('Artifacts in ' + $out)
 Get-ChildItem $out -Filter 'vmlh*' | Where-Object { -not $_.PSIsContainer } | ForEach-Object { '  ' + $_.Name }

@@ -77,14 +77,14 @@ $lines = @(
     '#define PayloadId "locktest"',
     '#define PayloadSize "30"',
     '#define PayloadFileCount "3"',
-    '#define UpdateManifestUrl ""',
-    '#define BuildTimestamp "2026-12-07T13:50:00Z"'
+    '#define UpdateManifestUrl ""'
 )
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $config) | Out-Null
 Set-Content -Path $config -Value $lines -Encoding UTF8
 
 try {
     $compile = & $iscc (Join-Path $installerDir 'setup.iss') 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Host $compile }
     Check ($LASTEXITCODE -eq 0) 'test setup compiles'
     $setup = Join-Path $out 'VMLH-Setup-LockTest.exe'
     Check (Test-Path $setup) 'test setup exists'

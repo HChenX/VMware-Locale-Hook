@@ -11,7 +11,7 @@ use minhook::MinHook;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Foundation::{HINSTANCE, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DLGPROC, DLGTEMPLATE, GetClassNameW, SWP_SHOWWINDOW,
+    GetClassNameW, DLGPROC, DLGTEMPLATE, SWP_SHOWWINDOW,
 };
 
 const SW_HIDE: i32 = 0;
@@ -22,18 +22,12 @@ static ORIGINAL_SHOW_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_CREATE_DIALOG_INDIRECT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_CREATE_DIALOG: AtomicUsize = AtomicUsize::new(0);
 
-type CreateDialogIndirectParamWFn = unsafe extern "system" fn(
-    HINSTANCE,
-    *const DLGTEMPLATE,
-    HWND,
-    DLGPROC,
-    LPARAM,
-) -> HWND;
+type CreateDialogIndirectParamWFn =
+    unsafe extern "system" fn(HINSTANCE, *const DLGTEMPLATE, HWND, DLGPROC, LPARAM) -> HWND;
 type CreateDialogParamWFn =
     unsafe extern "system" fn(HINSTANCE, *const u16, HWND, DLGPROC, LPARAM) -> HWND;
 
-type SetWindowPosFn =
-    unsafe extern "system" fn(HWND, HWND, i32, i32, i32, i32, u32) -> i32;
+type SetWindowPosFn = unsafe extern "system" fn(HWND, HWND, i32, i32, i32, i32, u32) -> i32;
 type ShowWindowFn = unsafe extern "system" fn(HWND, i32) -> i32;
 
 type CreateWindowExWFn = unsafe extern "system" fn(
@@ -56,24 +50,19 @@ pub unsafe fn install() -> usize {
         return 0;
     }
     let mut installed = 0usize;
-    match MinHook::create_hook_api(
+    if let Ok(original) = MinHook::create_hook_api(
         "user32.dll",
         "CreateWindowExW",
         create_window_ex_w as *mut c_void,
     ) {
-        Ok(original) => {
-            ORIGINAL_CREATE_WINDOW.store(original as usize, Ordering::Relaxed);
-            installed += 1;
-        }
-        Err(_) => {}
+        ORIGINAL_CREATE_WINDOW.store(original as usize, Ordering::Relaxed);
+        installed += 1;
     }
     // XUI hosts sometimes resize a tab button after it was created.  Observe
     // the final size and schedule a layout pass for the owning strip/dialog.
-    if let Ok(original) = MinHook::create_hook_api(
-        "user32.dll",
-        "SetWindowPos",
-        set_window_pos as *mut c_void,
-    ) {
+    if let Ok(original) =
+        MinHook::create_hook_api("user32.dll", "SetWindowPos", set_window_pos as *mut c_void)
+    {
         ORIGINAL_SET_WINDOW_POS.store(original as usize, Ordering::Relaxed);
         installed += 1;
     }

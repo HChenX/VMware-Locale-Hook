@@ -24,7 +24,6 @@ except ImportError:  # pragma: no cover - build-time tool only
 RT_STRING = 6
 RT_MENU = 4
 RT_DIALOG = 5
-MIIM_STRING = 0
 
 
 def entries(pe, type_id):
@@ -257,7 +256,6 @@ def main() -> int:
     parser.add_argument("--official-vmappsdk", required=True, type=Path)
     parser.add_argument("--current-exe", required=True, type=Path)
     parser.add_argument("--current-vmapputil", required=True, type=Path)
-    parser.add_argument("--pack", required=True, type=Path)
     parser.add_argument("--out", type=Path, default=Path("build/official-import"))
     args = parser.parse_args()
     if pefile is None:
@@ -314,6 +312,9 @@ def main() -> int:
         "pairs": len(pairs),
         "unique": len(records),
         "conflicts": len(conflicts),
+        # The first pair wins; list the discarded alternatives so a reviewer can
+        # check that the chosen target is the right one.
+        "conflictSamples": conflicts[:50],
         "modules": {
             module: sum(1 for record in records if record["module"] == module)
             for module, _, _ in sources

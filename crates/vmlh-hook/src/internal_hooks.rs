@@ -12,8 +12,7 @@ use minhook::MinHook;
 use windows_sys::Win32::Foundation::HWND;
 
 type NtUserShowWindowFn = unsafe extern "system" fn(HWND, i32) -> i32;
-type NtUserSetWindowPosFn =
-    unsafe extern "system" fn(HWND, HWND, i32, i32, i32, i32, u32) -> i32;
+type NtUserSetWindowPosFn = unsafe extern "system" fn(HWND, HWND, i32, i32, i32, i32, u32) -> i32;
 type NtUserMoveWindowFn = unsafe extern "system" fn(HWND, i32, i32, i32, i32, i32) -> i32;
 
 static ORIGINAL_SHOW_WINDOW: AtomicUsize = AtomicUsize::new(0);
@@ -56,7 +55,9 @@ unsafe extern "system" fn nt_user_show_window(window: HWND, command: i32) -> i32
     }
     let original: NtUserShowWindowFn = std::mem::transmute(address);
     let result = original(window, command);
-    if result != 0 && command != 0 {
+    // NtUserShowWindow returns the previous visibility, not success; a newly
+    // shown dialog reports zero and must still be discovered.
+    if command != 0 {
         let _ = std::panic::catch_unwind(|| unsafe {
             crate::window_registry::discover_show(window);
         });

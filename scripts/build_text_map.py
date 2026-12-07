@@ -83,6 +83,7 @@ def main() -> int:
             if variant not in mapping:
                 mapping[variant] = target
 
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(mapping, ensure_ascii=False, indent=0), encoding="utf-8")
     report = {
         "entries": len(entries),

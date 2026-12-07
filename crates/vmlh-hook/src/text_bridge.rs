@@ -18,16 +18,13 @@ use windows_sys::Win32::Foundation::HWND;
 use minhook::MinHook;
 use vmlh_core::validate::parse_args;
 use windows_sys::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte};
-use windows_sys::Win32::Graphics::Gdi::{HDC, WindowFromDC};
+use windows_sys::Win32::Graphics::Gdi::{WindowFromDC, HDC};
 use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetDlgItem,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetDlgItem};
 
 const CP_ACP: u32 = 0;
 
 static MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
-static REVERSE: OnceLock<HashMap<String, String>> = OnceLock::new();
 static FRAGMENTS: OnceLock<Vec<(String, String)>> = OnceLock::new();
 static ORIGINAL_SET_TEXT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_SET_TEXT_A: AtomicUsize = AtomicUsize::new(0);
@@ -66,7 +63,8 @@ pub unsafe fn load(path: Option<&str>) {
     // Add accelerator-free variants so owner-drawn text still matches.
     for (source, target) in map.clone() {
         if source.contains('&') {
-            map.entry(strip_accelerators(&source)).or_insert(target.clone());
+            map.entry(strip_accelerators(&source))
+                .or_insert(target.clone());
         }
         if source.ends_with("...") {
             map.entry(source.replace("...", "…"))
@@ -75,15 +73,6 @@ pub unsafe fn load(path: Option<&str>) {
     }
     if !map.is_empty() {
         let count = map.len();
-        let mut reverse = HashMap::new();
-        for (source, target) in &map {
-            if !target.is_empty() {
-                reverse
-                    .entry(target.clone())
-                    .or_insert_with(|| source.clone());
-            }
-        }
-        let _ = REVERSE.set(reverse);
         let _ = MAP.set(map);
         if !LOGGED.swap(true, Ordering::Relaxed) {
             crate::log(&format!("text_map_loaded entries={count}"));
@@ -181,17 +170,13 @@ pub fn should_translate_window(window: HWND) -> bool {
         return true;
     }
     let lower = class_name(window).to_ascii_lowercase();
-    if lower.contains("richedit")
+    !(lower.contains("richedit")
         || lower == "edit"
         || lower == "combobox"
         || lower == "listbox"
         || lower == "syslistview32"
         || lower == "systreeview32"
-        || lower == "systabcontrol32"
-    {
-        return false;
-    }
-    true
+        || lower == "systabcontrol32")
 }
 
 /// DC-backed drawing: only skip controls that contain editable user input.

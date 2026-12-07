@@ -15,6 +15,291 @@
       "key": "msg.vmkvm.App.registerCycleHotKey.error",
       "rule": "glossary",
       "reason": "'preferences' occurs inside the quoted command-line argument --preferences, not as a UI label."
+    },
+    {
+      "key": "msg.wui.proppage.metadata.dateTimeFormat",
+      "rule": "identity",
+      "reason": "Format string; the two substitutions carry the date and the time, there is no prose to translate."
+    },
+    {
+      "key": "button.guestRHEL",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Red Hat Enterprise Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "button.guestRHEL",
+      "rule": "identity",
+      "reason": "Guest OS product name (Red Hat Enterprise Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.autoinstall.win_homebasic",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.win_homepremium",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsfx_edu_n",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsfx_n_workstations",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsfx_virtualDesktops",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsfx_workstations",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sbs_found",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sbs_premium",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sbs_std",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sto_std",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sto_wg",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_web",
+      "rule": "untranslated",
+      "reason": "Microsoft Windows edition name appended to the product name; edition names stay in English as in the official pack."
+    },
+    {
+      "key": "msg.cui.componentMgr.componentName.fusion.antivirus.windows",
+      "rule": "untranslated",
+      "reason": "Third-party product name (McAfee AntiVirus Plus)."
+    },
+    {
+      "key": "msg.cui.componentMgr.componentName.fusion.antivirus.windows",
+      "rule": "identity",
+      "reason": "Third-party product name (McAfee AntiVirus Plus)."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.darwin",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Apple macOS); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.darwin",
+      "rule": "identity",
+      "reason": "Guest OS product name (Apple macOS); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.netware",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Novell NetWare); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.netware",
+      "rule": "identity",
+      "reason": "Guest OS product name (Novell NetWare); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.windows",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Microsoft Windows); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.windows",
+      "rule": "identity",
+      "reason": "Guest OS product name (Microsoft Windows); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.cui.url.rvmURLSyntax",
+      "rule": "glossary",
+      "reason": "URL template; <host>, <port> and the other bracketed tokens are literal syntax, not prose."
+    },
+    {
+      "key": "msg.cui.url.vmrcURLSyntax",
+      "rule": "glossary",
+      "reason": "URL template; <host>, <port> and the other bracketed tokens are literal syntax, not prose."
+    },
+    {
+      "key": "msg.cui.url.vmrcURLSyntax",
+      "rule": "untranslated",
+      "reason": "URL template; <host>, <port> and the other bracketed tokens are literal syntax, not prose."
+    },
+    {
+      "key": "msg.cui.url.vmrcURLSyntax",
+      "rule": "identity",
+      "reason": "URL template; <host>, <port> and the other bracketed tokens are literal syntax, not prose."
+    },
+    {
+      "key": "msg.gostable.family.darwin",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Apple macOS); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable.family.darwin",
+      "rule": "identity",
+      "reason": "Guest OS product name (Apple macOS); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable.family.netware",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Novell NetWare); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable.family.netware",
+      "rule": "identity",
+      "reason": "Guest OS product name (Novell NetWare); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable.family.windows",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Microsoft Windows); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable.family.windows",
+      "rule": "identity",
+      "reason": "Guest OS product name (Microsoft Windows); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable7.guest.mandrake",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Mandrake Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable7.guest.mandrake",
+      "rule": "identity",
+      "reason": "Guest OS product name (Mandrake Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable7.guest.redhat",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Red Hat Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable7.guest.redhat",
+      "rule": "identity",
+      "reason": "Guest OS product name (Red Hat Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable7.guest.suse",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (SUSE Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable7.guest.suse",
+      "rule": "identity",
+      "reason": "Guest OS product name (SUSE Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable8.guest.mandriva",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Mandriva Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable8.guest.mandriva",
+      "rule": "identity",
+      "reason": "Guest OS product name (Mandriva Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable8.guest.redhat",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Red Hat Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable8.guest.redhat",
+      "rule": "identity",
+      "reason": "Guest OS product name (Red Hat Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable8.guest.sjds",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (Sun Java Desktop System); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable8.guest.sjds",
+      "rule": "identity",
+      "reason": "Guest OS product name (Sun Java Desktop System); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable8.guest.suse",
+      "rule": "untranslated",
+      "reason": "Guest OS product name (SUSE Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.gostable8.guest.suse",
+      "rule": "identity",
+      "reason": "Guest OS product name (SUSE Linux); VMware displays guest OS names untranslated."
+    },
+    {
+      "key": "msg.intel.hv",
+      "rule": "untranslated",
+      "reason": "Intel CPU feature name."
+    },
+    {
+      "key": "msg.intel.hv",
+      "rule": "identity",
+      "reason": "Intel CPU feature name."
+    },
+    {
+      "key": "msg.intel.hvhwmmu",
+      "rule": "untranslated",
+      "reason": "Intel CPU feature name."
+    },
+    {
+      "key": "msg.intel.hvhwmmu",
+      "rule": "identity",
+      "reason": "Intel CPU feature name."
+    },
+    {
+      "key": "msg.serial.network.gai.addressFormat",
+      "rule": "glossary",
+      "reason": "The only untranslated token is the <host> placeholder inside a URL template; the rest of the sentence is translated."
+    },
+    {
+      "key": "msg.vmappsdkWin32.workspace.esxCheckbox",
+      "rule": "untranslated",
+      "reason": "Product name (ESX Server) with an accelerator mnemonic."
+    },
+    {
+      "key": "msg.vmui.wsProFmt",
+      "rule": "untranslated",
+      "reason": "Product name suffix (Pro); only the argument index was made explicit."
+    },
+    {
+      "key": "msg.wui.proppage.general.rdoMac",
+      "rule": "untranslated",
+      "reason": "Vendor OS name; only the accelerator mnemonic is localized."
+    },
+    {
+      "key": "msg.wui.proppage.general.rdoNetWare",
+      "rule": "untranslated",
+      "reason": "Vendor OS name; only the accelerator mnemonic is localized."
+    },
+    {
+      "key": "msg.wui.proppage.general.rdoWindows",
+      "rule": "untranslated",
+      "reason": "Vendor OS name; only the accelerator mnemonic is localized."
     }
   ]
 }

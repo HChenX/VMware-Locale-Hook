@@ -25,10 +25,7 @@ begin
   VMware64 := False;
   VMwareMessagesFound := False;
 
-  if not QueryVmwareValue('SOFTWARE\VMware, Inc.\VMware Workstation', 'InstallPath', Data) then
-  begin
-    QueryVmwareValue('SOFTWARE\WOW6432Node\VMware, Inc.\VMware Workstation', 'InstallPath', Data);
-  end;
+  QueryVmwareValue('SOFTWARE\VMware, Inc.\VMware Workstation', 'InstallPath', Data);
   VMwareInstall := TrimSlash(Data);
   if VMwareInstall = '' then
   begin
@@ -37,8 +34,6 @@ begin
   end;
 
   QueryVmwareValue('SOFTWARE\VMware, Inc.\VMware Workstation', 'ProductVersion', VMwareVersion);
-  if VMwareVersion = '' then
-    QueryVmwareValue('SOFTWARE\WOW6432Node\VMware, Inc.\VMware Workstation', 'ProductVersion', VMwareVersion);
   if VMwareVersion = '' then
     VMwareVersion := '未知';
 
@@ -89,7 +84,6 @@ begin
     ExistingVersion := V;
     ExistingScope := S;
     ExistingDir := TrimSlash(D);
-    ExistingSource := 'registry';
   end
   else if (V <> ExistingVersion) or (TrimSlash(D) <> ExistingDir) then
     ExistingConflict := True;
@@ -100,7 +94,6 @@ begin
   ExistingVersion := '';
   ExistingScope := '';
   ExistingDir := '';
-  ExistingSource := '';
   ExistingConflict := False;
   TryReadExistingRoot(HKCU, 'HKCU');
   TryReadExistingRoot(HKLM, 'HKLM');
@@ -155,7 +148,7 @@ begin
     else
       AddCheckLine('  语言资源目录：未找到（可能影响界面本地化）');
     Major := VersionMajor(VMwareVersion);
-    if (Major < 17) or (Major > 26) then
+    if (VMwareVersion <> '未知') and ((Major < 17) or (Major > 26)) then
       AddCheckLine('  提示：该版本不在已验证的 17–26 范围内。');
   end
   else
@@ -321,7 +314,6 @@ begin
   CheckMemo.WordWrap := True;
   CheckMemo.Font.Name := 'Microsoft YaHei UI';
   CheckMemo.Font.Size := 9;
-  CheckMemo.Text := ChecksText;
 
   UpdateStatusLabel := TNewStaticText.Create(CheckPage);
   UpdateStatusLabel.Parent := CheckPage.Surface;
@@ -339,9 +331,6 @@ begin
   UpdateButton.Top := CheckPage.SurfaceHeight - ScaleY(30);
   UpdateButton.Caption := '检查更新';
   UpdateButton.OnClick := @UpdateButtonClick;
-  UpdateStatusLabel.Caption := '当前版本 v{#MyAppVersion}。';
-  #else
-  UpdateStatusLabel.Caption := '在线更新未配置；可访问项目主页手动下载新版本。';
   #endif
 
   WizardForm.WelcomeLabel2.Caption :=
@@ -380,50 +369,44 @@ begin
   end;
 end;
 
-function ApplyMarkerIfPresent(const Dir: String): Boolean;
+procedure ApplyMarkerIfPresent(const Dir: String);
 var
   V, S: String;
   Cmp: Integer;
 begin
-  Result := False;
   MarkerAbort := False;
   if ExistingVersion <> '' then
     Exit;
   if not ReadInstallMarker(Dir, V, S) then
     Exit;
   Log('Install marker found: version=' + V + ' scope=' + S + ' dir=' + Dir);
-  ExistingVersion := V;
-  ExistingScope := S;
-  ExistingDir := TrimSlash(Dir);
-  ExistingSource := 'marker';
-  Cmp := CompareVersions('{#MyAppVersion}', ExistingVersion);
+  Cmp := CompareVersions('{#MyAppVersion}', V);
   if Cmp < 0 then
   begin
-    UpgradeMode := 'downgrade';
     if IsSilentMode then
     begin
       if not HasParam('/FORCE') then
       begin
-        Log('ERROR: target directory contains newer version ' + ExistingVersion + '; use /FORCE to downgrade.');
+        Log('ERROR: target directory contains newer version ' + V + '; use /FORCE to downgrade.');
         MarkerAbort := True;
         Exit;
       end;
     end
-    else
+    else if SuppressibleMsgBox('目标目录中已安装较新版本 v' + V + '。是否降级？', mbConfirmation, MB_YESNO, IDNO) <> IDYES then
     begin
-      if SuppressibleMsgBox('目标目录中已安装较新版本 v' + ExistingVersion + '。是否降级？', mbConfirmation, MB_YESNO, IDNO) <> IDYES then
-      begin
-        MarkerAbort := True;
-        Exit;
-      end;
+      MarkerAbort := True;
+      Exit;
     end;
+    UpgradeMode := 'downgrade';
   end
   else if Cmp = 0 then
     UpgradeMode := 'repair'
   else
     UpgradeMode := 'update';
+  ExistingVersion := V;
+  ExistingScope := S;
+  ExistingDir := TrimSlash(Dir);
   BuildChecksText;
-  Result := True;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -469,35 +452,33 @@ begin
       Exit;
     end;
   end;
-
-  if IsSilentMode and (UpgradeMode = 'downgrade') and (not HasParam('/FORCE')) then
-  begin
-    Result := False;
-    Exit;
-  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   FreeBytes, TotalBytes, Required: Int64;
+  Dir, Err, LockedFile: String;
+  VmwareRunning: Boolean;
 begin
   NeedsRestart := False;
   Result := '';
+  Dir := WizardDirValue;
 
-  if ValidateInstallDir(WizardDirValue) <> '' then
+  Err := ValidateInstallDir(Dir);
+  if Err <> '' then
   begin
-    Result := ValidateInstallDir(WizardDirValue);
+    Result := Err;
     Exit;
   end;
 
-  if not IsWritableDirectory(WizardDirValue) then
+  if not IsWritableDirectory(Dir) then
   begin
-    Result := '无法写入目标目录：' + WizardDirValue + #13#10 + '请检查权限或选择其他目录。';
+    Result := '无法写入目标目录：' + Dir + #13#10 + '请检查权限或选择其他目录。';
     Exit;
   end;
 
   Required := {#PayloadSize} + 104857600;
-  if GetSpaceOnDisk64(WizardDirValue, FreeBytes, TotalBytes) and (FreeBytes < Required) then
+  if GetSpaceOnDisk64(Dir, FreeBytes, TotalBytes) and (FreeBytes < Required) then
   begin
     Result := '目标磁盘可用空间不足。' + #13#10 +
       '需要至少 ' + FormatMegabytes(Required) + '，当前可用 ' + FormatMegabytes(FreeBytes) + '。';
@@ -511,41 +492,39 @@ begin
   end;
 
   if ExistingVersion = '' then
-    ApplyMarkerIfPresent(WizardDirValue);
+    ApplyMarkerIfPresent(Dir);
   if MarkerAbort then
   begin
     Result := '目标目录中的版本比安装程序新，且未允许降级。';
     Exit;
   end;
 
-  if IsFileLocked(AddBackslash(WizardDirValue) + 'vmlh-hook.dll') or
-     IsFileLocked(AddBackslash(WizardDirValue) + 'vmlh-run.exe') or
-     IsFileLocked(AddBackslash(WizardDirValue) + 'vmlh.exe') then
+  LockedFile := FindLockedRuntimeFile(Dir);
+  if LockedFile <> '' then
   begin
-    Log('PrepareToInstall: target runtime file is locked by another process.');
+    Log('PrepareToInstall: target runtime file is locked by another process: ' + LockedFile);
     Result := '目标目录中的运行时文件正在被 VMware Workstation 或其他程序使用：' + #13#10 +
-      AddBackslash(WizardDirValue) + 'vmlh-hook.dll' + #13#10 + #13#10 +
-      '请关闭 VMware Workstation（保存虚拟机工作），确认 vmlh-hook.dll 不再被占用后重试。';
+      LockedFile + #13#10 + #13#10 +
+      '请关闭 VMware Workstation（保存虚拟机工作），确认文件不再被占用后重试。';
     Exit;
   end;
 
-  if (ExistingVersion <> '') or FileExists(AddBackslash(WizardDirValue) + 'vmlh-run.exe') then
+  if (ExistingVersion <> '') or FileExists(AddBackslash(Dir) + 'vmlh-run.exe') then
   begin
-    Log('PrepareToInstall: existing=' + ExistingVersion + ' vmwareRunning=' + BoolText(IsVmwareRunning));
-    if IsVmwareRunning then
+    VmwareRunning := IsVmwareRunning;
+    Log('PrepareToInstall: existing=' + ExistingVersion + ' vmwareRunning=' + BoolText(VmwareRunning));
+    if VmwareRunning then
     begin
 #ifdef VMLH_TEST
       if HasParam('/SKIPRUNNINGCHECK') then
-      begin
-        Log('TEST MODE: skipping running-VMware check because /SKIPRUNNINGCHECK was supplied.');
-      end
+        Log('TEST MODE: skipping running-VMware check because /SKIPRUNNINGCHECK was supplied.')
       else
 #endif
       begin
-      Result := '检测到 VMware Workstation 或虚拟网络编辑器正在运行。' + #13#10 +
-        '升级/修复前请先关闭 VMware（保存虚拟机工作），然后重试。';
-      Exit;
+        Result := '检测到 VMware Workstation 或虚拟网络编辑器正在运行。' + #13#10 +
+          '升级/修复前请先关闭 VMware（保存虚拟机工作），然后重试。';
+        Exit;
+      end;
     end;
   end;
-end;
 end;

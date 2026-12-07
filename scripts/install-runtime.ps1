@@ -21,6 +21,9 @@ if (-not $Source) {
     }
 } else {
     $Source = (Resolve-Path $Source).Path
+    if (-not (Test-Path (Join-Path $Source 'vmlh-run.exe'))) {
+        throw ('No vmlh-run.exe in ' + $Source)
+    }
 }
 if (-not $Source) { throw 'No build found; run ./scripts/build-gnu.ps1 first.' }
 

@@ -4,10 +4,12 @@
 
 ```text
 packs/<locale>/
-  pack.json           # 元数据
-  strings/*.jsonl     # 翻译条目
-  text-map.json       # 运行时文本桥映射
-  glossary.json       # 可选：术语表
+  pack.json                 # 元数据
+  strings/*.jsonl           # 翻译条目
+  text-map.json             # 运行时文本桥映射（生成物，勿手改）
+  text-map-overrides.json   # 同一原文有多种译法时的显式选择
+  glossary.json             # 可选：术语表
+  audit-exceptions.json     # 可选：经审校的审计例外
 ```
 
 `pack.json` 的主要字段：
@@ -18,106 +20,130 @@ packs/<locale>/
   "id": "zh_CN",
   "locale": "zh_CN",
   "displayName": "简体中文",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "priority": 100,
   "requires": { "min": "17.0.0" },
   "catalog": "vmware.vmsg"
 }
 ```
 
-优先级高的包覆盖优先级低的包；多个包可以叠加使用。
+优先级高的包覆盖优先级低的包；多个包可以叠加。
 
-## JSONL 条目
+## 条目格式
 
 ```json
-{"key":"msg.vmui.preferences","source":"Preferences","target":"首选项","module":"vmware.exe","status":"translated"}
+{"key":"msg.vmui.preferences","source":"Preferences","target":"首选项","module":"vmware.exe","status":"imported-official","channel":"catalog","sourceHash":"..."}
 ```
 
-- `key`：VMware 消息键；
-- `source`：英文原文（来自 `vmlh extract`，用于变更检测与占位符校验）；
-- `target`：译文；
-- `status`：`todo`、`machine`、`translated`、`reviewed`、`imported-legacy`、`rejected`；
-- `module`、`note`、`sourceHash`：可选元数据。
+| 字段 | 说明 |
+|---|---|
+| `key` | VMware 消息键，与英文原文一一对应 |
+| `source` | 当前版本的英文原文（来自 `vmlh extract`），用于变更检测和占位符校验 |
+| `target` | 译文 |
+| `module` | 首次出现该 key 的二进制，仅作参考 |
+| `status` | 见下表 |
+| `channel` | `catalog`（进入 `vmware.vmsg`）或 `ui`（只进入运行时文本桥） |
+| `sourceHash` | `source` 的 SHA-256 前 16 位，用于追溯 |
 
-`todo` 与 `rejected` 不参与构建。
+### status 取值
+
+| 值 | 含义 |
+|---|---|
+| `imported-official` | 与官方 17.6.4 译文逐字一致 |
+| `reviewed` | 人工翻译或人工修正（官方缺失、官方英文已变更、官方格式参数不兼容） |
+| `converted-official` | 由 `zh_CN` 经 OpenCC 派生，未经人工审校（`zh_TW`） |
+| `todo` / `rejected` | 不参与构建 |
+| `machine` | 禁止：`audit.py` 直接判错 |
+| `raw` | 直接导入 `.vmsg` 语言包时生成 |
 
 ## 占位符规则
 
-VMware 使用 printf 风格格式：
+VMware 使用 printf 风格格式参数：
 
 - 支持 `%s`、`%d`、`%u`、`%I64d`、`%1$s` 等；
-- 允许用位置参数重排语序，但参数索引与类型必须与英文原文一致；
+- 可以用位置参数重排语序，但**参数索引与类型必须与英文原文一致**；
 - 禁止 `%n`；
-- `" ` 写为 `|22`，换行写为 `|0A`，竖线写为 `|7C`，制表符写为 `|09`；
+- 双引号写作 `|22`，换行写作 `|0A`，竖线写作 `|7C`，制表符写作 `|09`；
 - 反斜杠按字面保留。
 
-`vmlh check` 会按语义比较参数映射，而不是逐字符比较。
+`vmlh check` 与 `scripts/audit.py` 比较的是“参数索引 → 类型”的映射，而不是逐字符比较。
 
 ## 菜单与快捷键
 
-英文菜单中的 `&F` 对应中文的 `(&F)`，例如：
+- 英文 `&File` 对应中文 `文件(&F)`：把助记字母放进半角括号追加到词尾；
+- 旧字符串的 `_File` 助记符写作 `文件(_F)`；
+- **`&` 后必须是 ASCII 字母**。写成 `允许&内存页面修剪` 会让 Windows 把中文字符当作助记键，
+  助记符失效；正确写法是 `允许内存页面修剪(&M)`。
 
-```text
-&File                -> 文件(&F)
-&New Virtual Machine -> 新建虚拟机(&N)...
+## 生成运行时文本桥
+
+```powershell
+python scripts/build_text_map.py --pack packs/zh_CN --out packs/zh_CN/text-map.json --overrides packs/zh_CN/text-map-overrides.json
 ```
 
-部分旧字符串使用 `_F` 作为助记符，可写作 `(_F)`。翻译脚本会自动处理这两类标记。
+同一英文原文出现多个译文时构建失败（返回码 2），必须在 `text-map-overrides.json` 显式选择。
+因此修改 `strings/*.jsonl` 后必须重新生成 `text-map.json`。
 
-## 官方导入、人工翻译与校验
+## 导入官方译文
 
 ```powershell
 vmlh extract --out reference.json
 python scripts/import_official.py --official "<官方目录>\vmware.vmsg" --reference reference.json --pack packs/zh_CN --out build/official-import
 python scripts/build_text_map.py --pack packs/zh_CN --out packs/zh_CN/text-map.json --overrides packs/zh_CN/text-map-overrides.json
 vmlh check --pack packs/zh_CN --reference reference.json --strict --require-coverage
-vmlh build --pack packs/zh_CN --reference reference.json --out build/zh_CN.vmsg
 ```
 
-- 官方存在的 key 使用 `status: imported-official`；格式参数不一致的官方文本写入
-  `official-overrides.jsonl` 修正。
-- 官方缺失的 key 写入 `catalog-manual.jsonl`，`status: reviewed`，必须人工翻译。
-- 禁止使用 `scripts/translate.py`、在线翻译或机器翻译缓存；audit 会拒绝 `status: machine`。
-- zh_TW 由官方 zh_CN 经 OpenCC 派生，状态为 `converted-official`，不冒充人工审校。
+- 官方存在且格式参数兼容的 key → `catalog-official.jsonl`，`status: imported-official`；
+- 官方缺失，或官方英文/格式参数与当前版本不一致 → 人工处理：
+  - 格式参数修正（例如官方 `%1$Id`、当前英文 `%1$I64d`）写入 `official-overrides.jsonl`，
+    每条必须写 `reason`；
+  - 当前英文已改变语义（官方多出或缺少参数）同样写入 `official-overrides.jsonl`；
+  - 官方完全没有的 key 写入 `catalog-manual.jsonl`，`status: reviewed`。
+- 禁止机器翻译（包括在线翻译与翻译缓存）。
 
-## 旧版资源界面
-
-首选项页签、虚拟网络编辑器等界面使用编译进程序的英文对话框/菜单/字符串表；不再重建或替换
-任何 VMware DLL。官方 vmui/vmappsdk 资源由 `scripts/extract_official_resources.py` 在构建期
-提取，运行时按英文源文本映射。`channel: "ui"` 的条目只进入运行时文本桥；
-`channel: "catalog"` 才进入 `vmware.vmsg`。
-
-~~~powershell
-python scripts/extract_official_resources.py --official-vmui "<官方目录>\vmui-zh_CN.dll" --official-vmappsdk "<官方目录>\vmappsdk-zh_CN.dll" --current-exe "C:\Program Files\VMware\VMware Workstation\vmware.exe" --current-vmapputil "C:\Program Files\VMware\VMware Workstation\vmapputil.dll" --out build\official-import
-python scripts/build_text_map.py --pack packs/zh_CN --out packs/zh_CN/text-map.json --overrides packs/zh_CN/text-map-overrides.json
-~~~
-
-## 审校建议
-
-- 优先审校主窗口、首选项、新建虚拟机向导、快照与错误对话框；
-- 保持 VMware 产品名与技术名（VMware Tools、ESXi、vSphere、USB、TPM 等）不变；
-- 简体中文使用大陆术语，繁体中文使用台湾术语；
-- 检查长度是否导致按钮/标签截断；
-- 修改后重新执行 `vmlh check --strict`、`vmlh audit --strict` 与 `vmlh build`。
-
-## 自动审校
-
-`scripts/audit.py` 检查占位符、品牌词、术语、同源多译、长度、纯 ASCII 未翻译、日文假名/替换字符、
-text-map 与 catalog 冲突等：
+## 审校
 
 ```powershell
 python scripts/audit.py --pack packs/zh_CN --locale zh_CN \
-  --reference build/reference-current.json --text-map packs/zh_CN/text-map.json \
+  --reference reference.json --text-map packs/zh_CN/text-map.json \
   --json-out build/audit-zh_CN.json --markdown-out build/audit-zh_CN.md --strict
 ```
 
-当前 zh_CN 为 **0 error / 0 warning**（7094 条，含 187 条 `ui` 条目）；zh_TW 仍为 OpenCC 派生。已修正的典型问题：
+审计规则：
 
-- “VMware Workstation”曾被误译为“VMware 工作站”，现统一保留品牌名；
-- “guest operating system”被译成“客户操作系统”（统一为“客户机操作系统”）；
-- 同源多译（&Password:、&User name:、&Scan for Virtual Machines...、Suspended、&Remove）；
-- 一条整段未翻译的 `msg.vmhs.maxOpenVMs`。
+| 规则 | 级别 | 检查内容 |
+|---|---|---|
+| `machine` | error | 条目 `status` 为 `machine` 或 note 声明机器翻译 |
+| `empty-target` | error | 非 `todo`/`rejected` 条目译文为空 |
+| `arguments` | error | 占位符索引/类型与英文原文不一致 |
+| `percent-n` | error | 译文含 `%n` |
+| `japanese` | error | 译文含日文假名 |
+| `bad-codepoint` | error | 译文含替换字符或私用区字符 |
+| `brand` | error | 品牌词被翻译（如 VMware Workstation → VMware 工作站） |
+| `term` | error | 命中已知错译（如 客户操作系统、首选项设置） |
+| `same-source` | error | 同一英文原文出现多种译文 |
+| `text-map` | error | 条目译文与 `text-map.json` 不一致 |
+| `glossary` | warning | 术语表条目未按约定翻译 |
+| `untranslated` | warning | 译文不含中文 |
+| `identity` | warning | 译文与英文原文相同 |
+| `length` | warning | 译文长度超过原文 2.2 倍 |
+| `source-drift` | warning | `source` 与当前安装的英文原文不一致 |
 
-`scripts/fix_known_terms.py` 是可复现的术语修正脚本。人工审校仍建议以它产出的审计报告为入口，
-修改 pack 后重跑 `--strict`；当前 `reviewed` 比例仍较低（约 1–2%），发布前应优先把
-UI 实际使用到的条目提升为 `reviewed`。
+返回码：`0` 通过，`1` 有警告且使用 `--strict`，`2` 有错误。产品名、平台名、
+路径/URL 语法等确属无需翻译的条目，在 `audit-exceptions.json` 中按
+`{"key":..., "rule":..., "reason":...}` 记录例外并写明原因。
+
+审校建议：
+
+- 优先审校主窗口、首选项、新建虚拟机向导、快照与错误对话框；
+- 保留产品名与技术名（VMware Tools、ESXi、vSphere、USB、TPM 等）；
+- 简体中文用大陆术语，繁体中文用台湾术语；
+- 检查译文是否会导致按钮/标签截断；
+- 改完重新执行 `vmlh check --strict`、`scripts/audit.py --strict` 与 `vmlh build`。
+
+## 繁体中文语言包
+
+`zh_TW` 目前由官方 `zh_CN` 经 OpenCC `s2twp` 派生，再套用台湾术语表
+（`scripts/convert_zh_tw.py`），状态为 `converted-official`，**不冒充人工审校**。
+术语差异示例：虚拟机 → 虛擬機器、客户机 → 客體、数据存储 → 資料存放區、
+清单 → 詳細目錄、首选项 → 偏好設定。

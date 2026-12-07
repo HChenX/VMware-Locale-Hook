@@ -32,7 +32,7 @@ thread_local! {
 }
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
-type FontKey = (i32, i32, i32, u8, u8);
+type FontKey = (i32, i32, i32, u8, u8, u8, u8);
 
 const BS_TYPEMASK: i32 = 0xF;
 const BS_GROUPBOX: i32 = 0x7;
@@ -192,6 +192,8 @@ pub unsafe fn apply_to_window(window: HWND) {
         current.lfWeight,
         current.lfItalic,
         current.lfQuality,
+        current.lfUnderline,
+        current.lfStrikeOut,
     );
     let cache = FONT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut cache = match cache.lock() {

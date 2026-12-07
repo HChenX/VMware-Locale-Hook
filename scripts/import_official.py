@@ -74,9 +74,10 @@ def read_jsonl(path: Path) -> dict[str, dict]:
         return result
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
-        if line:
-            entry = json.loads(line)
-            result[entry["key"]] = entry
+        if not line or line.startswith("#"):
+            continue
+        entry = json.loads(line)
+        result[entry["key"]] = entry
     return result
 
 
@@ -90,12 +91,7 @@ def main() -> int:
 
     reference = json.loads(args.reference.read_text(encoding="utf-8"))["keys"]
     official = parse_official(args.official)
-    overrides = {}
-    for line in (args.pack / "official-overrides.jsonl").read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            entry = json.loads(line)
-            overrides[entry["key"]] = entry
+    overrides = read_jsonl(args.pack / "official-overrides.jsonl")
     manual = read_jsonl(args.pack / "strings" / "catalog-manual.jsonl")
 
     official_out: list[dict] = []

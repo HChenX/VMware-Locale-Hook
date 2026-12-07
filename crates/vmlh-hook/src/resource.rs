@@ -1,8 +1,10 @@
 //! Runtime resource-string proxy.
 //!
-//! The language pack no longer ships VMware resource DLLs.  The launcher
-//! redirects vmui/vmappsdk requests to the official Japanese satellites and
-//! this hook translates the strings returned by LoadString.
+//! Release packs ship no VMware resource DLLs, so the resource map is empty by
+//! default and the UI reads VMware's built-in English resources, which the
+//! text bridge translates.  Only the opt-in `--legacy-ja` launcher mode maps
+//! vmui/vmappsdk requests to the official Japanese satellites; this hook then
+//! translates the strings returned by LoadString.
 
 use std::ffi::c_void;
 
@@ -52,14 +54,14 @@ unsafe extern "system" fn load_string_w(
     }
     let original: LoadStringWFn = std::mem::transmute(address);
     let length = original(module, id, buffer, capacity);
-    if length <= 0 || buffer.is_null() {
+    if length <= 0 || buffer.is_null() || capacity <= 0 {
         return length;
     }
     let source = std::slice::from_raw_parts(buffer, length as usize);
     let Some(translated) = crate::text_bridge::translate_wide(source.as_ptr(), length) else {
         return length;
     };
-    if translated.len() < capacity as usize {
+    if translated.len() <= capacity as usize {
         std::ptr::copy_nonoverlapping(translated.as_ptr(), buffer, translated.len());
         if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             crate::log(&format!("resource_load_string_w id={id}"));

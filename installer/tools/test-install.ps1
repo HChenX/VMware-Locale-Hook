@@ -24,6 +24,13 @@ $dataDir = Join-Path $env:LOCALAPPDATA 'VMwareLocaleHook.Test'
 $failures = 0
 $warnings = 0
 
+$vmwareInstall = ''
+foreach ($key in @('HKLM:\SOFTWARE\VMware, Inc.\VMware Workstation', 'HKLM:\SOFTWARE\WOW6432Node\VMware, Inc.\VMware Workstation')) {
+    $value = (Get-ItemProperty -Path $key -Name InstallPath -ErrorAction SilentlyContinue).InstallPath
+    if ($value) { $vmwareInstall = $value.TrimEnd('\'); break }
+}
+if (-not $vmwareInstall) { $vmwareInstall = 'C:\Program Files\VMware\VMware Workstation' }
+
 function Write-Section([string]$Text) {
     Write-Host ''
     Write-Host ('== ' + $Text)
@@ -190,11 +197,11 @@ try {
     $r = Invoke-TestInstall $setup $windowsProbe 'path-windows'
     Assert-NonZero $r.Code 'installing under C:\Windows is refused'
     Assert-True (-not (Test-Path $windowsProbe)) 'no directory was created under C:\Windows'
-    $vmwareDir = 'C:\Program Files\VMware\VMware Workstation\VMLH-Installer-Test'
+    $vmwareDir = Join-Path $vmwareInstall 'VMLH-Installer-Test'
     $r = Invoke-TestInstall $setup $vmwareDir 'path-vmware'
     Assert-NonZero $r.Code 'installing inside the VMware directory is refused'
     Assert-True (-not (Test-Path $vmwareDir)) 'no directory was created inside the VMware directory'
-    $longDir = 'C:\Deepseek\VMware-Locale-Hook\installer\obj\' + ('a' * 210)
+    $longDir = Join-Path $testRoot ('a' * 210)
     $r = Invoke-TestInstall $setup $longDir 'path-long'
     Assert-NonZero $r.Code 'an overlong install path is refused'
 
@@ -264,7 +271,7 @@ try {
     }
 
     Write-Section 'VMware installation untouched'
-    $vmwareMessages = 'C:\Program Files\VMware\VMware Workstation\messages'
+    $vmwareMessages = Join-Path $vmwareInstall 'messages'
     if (Test-Path $vmwareMessages) {
         Assert-True $true 'VMware messages directory is still readable after tests'
     } else {

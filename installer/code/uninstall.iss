@@ -24,13 +24,7 @@ begin
   end;
 
   AppDir := ExpandConstant('{app}');
-  LockedPath := '';
-  if IsFileLocked(AddBackslash(AppDir) + 'vmlh-hook.dll') then
-    LockedPath := AddBackslash(AppDir) + 'vmlh-hook.dll'
-  else if IsFileLocked(AddBackslash(AppDir) + 'vmlh-run.exe') then
-    LockedPath := AddBackslash(AppDir) + 'vmlh-run.exe'
-  else if IsFileLocked(AddBackslash(AppDir) + 'vmlh.exe') then
-    LockedPath := AddBackslash(AppDir) + 'vmlh.exe';
+  LockedPath := FindLockedRuntimeFile(AppDir);
 
   if LockedPath <> '' then
   begin
@@ -63,7 +57,6 @@ begin
   end
   else if CurUninstallStep = usPostUninstall then
   begin
-    DeleteFile(ExpandConstant('{app}\vmlh-hook.json'));
     if RemoveUserData then
     begin
       if DelTree(ExpandConstant('{localappdata}\{#MyDataDirName}'), True, True, True) then

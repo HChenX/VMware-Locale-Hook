@@ -14,9 +14,11 @@ function Ensure-Rust {
             Invoke-WebRequest 'https://win.rustup.rs/x86_64' -OutFile $rustup -UseBasicParsing
         }
         & $rustup -y --default-toolchain stable-x86_64-pc-windows-msvc --profile minimal --no-modify-path
+        if ($LASTEXITCODE -ne 0) { throw 'Rust installation failed.' }
     }
     $env:PATH = (Join-Path $env:USERPROFILE '.cargo\bin') + ';' + $env:PATH
     & cargo -V
+    if ($LASTEXITCODE -ne 0) { throw 'cargo is not available.' }
 }
 
 function Ensure-Msvc {

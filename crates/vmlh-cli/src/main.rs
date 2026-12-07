@@ -160,7 +160,7 @@ fn extract(args: ExtractArgs) -> Result<()> {
         .context("cannot locate VMware Workstation; pass --install-dir")?;
     let product_version = args
         .product_version
-        .unwrap_or_else(|| vmlh_launcher::product_version(&install_dir));
+        .unwrap_or_else(vmlh_launcher::product_version);
     println!(
         "scanning {} (product version {product_version})",
         install_dir.display()
@@ -427,7 +427,7 @@ fn self_test(args: SelfTestArgs) -> Result<()> {
     let reference = match args.reference {
         Some(path) => load_reference_at(&path)?,
         None => {
-            let version = vmlh_launcher::product_version(&install_dir);
+            let version = vmlh_launcher::product_version();
             extract_reference(&install_dir, &version)
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?
         }

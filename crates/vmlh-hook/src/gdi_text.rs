@@ -95,6 +95,9 @@ unsafe extern "system" fn draw_text_w(
         return 0;
     }
     let original: DrawTextWFn = std::mem::transmute(address);
+    if text.is_null() {
+        return original(dc, text, count, rect, format);
+    }
     if crate::dialogs::in_message_box() {
         return original(dc, text, count, rect, format);
     }
@@ -115,7 +118,9 @@ unsafe extern "system" fn draw_text_w(
     } else {
         format
     };
-    with_cjk_font(dc, pointer, length, || original(dc, pointer, length, rect, format))
+    with_cjk_font(dc, pointer, length, || {
+        original(dc, pointer, length, rect, format)
+    })
 }
 
 unsafe extern "system" fn draw_text_ex_w(
@@ -131,6 +136,9 @@ unsafe extern "system" fn draw_text_ex_w(
         return 0;
     }
     let original: DrawTextExWFn = std::mem::transmute(address);
+    if text.is_null() {
+        return original(dc, text, count, rect, format, params);
+    }
     if crate::dialogs::in_message_box() {
         return original(dc, text, count, rect, format, params);
     }
@@ -158,6 +166,9 @@ unsafe extern "system" fn text_out_w(dc: HDC, x: i32, y: i32, text: *const u16, 
         return 0;
     }
     let original: TextOutWFn = std::mem::transmute(address);
+    if text.is_null() {
+        return original(dc, x, y, text, count);
+    }
     if crate::dialogs::in_message_box() {
         return original(dc, x, y, text, count);
     }
@@ -187,6 +198,9 @@ unsafe extern "system" fn ext_text_out_w(
         return 0;
     }
     let original: ExtTextOutWFn = std::mem::transmute(address);
+    if text.is_null() {
+        return original(dc, x, y, options, rect, text, count, dx);
+    }
     if crate::dialogs::in_message_box() {
         return original(dc, x, y, options, rect, text, count, dx);
     }

@@ -139,7 +139,12 @@ stage-payload.ps1 只复制运行时需要的文件：
 默认安装目录：
 
 - 当前用户：%LOCALAPPDATA%\Programs\VMware Locale Hook
-- 所有用户：C:\Program Files\VMware Locale Hook
+- 所有用户：C:\Program Files (x86)\VMware Locale Hook
+
+安装器是 32 位模式的 Inno Setup 安装包（未设置 ArchitecturesInstallIn64BitMode），因此“所有用户”
+安装落在 Program Files (x86)，私有注册表键位于 HKLM\Software\WOW6432Node\VMwareLocaleHook。
+这不影响功能：安装目录里只有 64 位运行时文件，程序按绝对路径启动，注册表键只被安装器和冒烟脚本读取。
+改成 64 位模式需要先清理旧键，见“已知限制”。
 
 快捷方式：
 
@@ -149,7 +154,7 @@ stage-payload.ps1 只复制运行时需要的文件：
 
 注册表：
 
-- HKCU\Software\VMwareLocaleHook 或 HKLM\Software\VMwareLocaleHook：InstallDir、Version、Scope、PayloadId，卸载时删除；
+- HKCU\Software\VMwareLocaleHook（当前用户）或 HKLM\Software\WOW6432Node\VMwareLocaleHook（所有用户）：InstallDir、Version、Scope、PayloadId，卸载时删除；
 - Inno 自动创建 ...\Uninstall\<AppId>_is1 应用和功能入口；
 - 测试版使用独立 AppId、VMwareLocaleHook.Test 键和独立快捷方式名，不污染生产安装。
 
@@ -280,7 +285,8 @@ test-install.ps1 会先用 -TestMode 构建隔离版本，然后在 installer/ob
 - 不触碰生产安装、生产注册表键和真实桌面快捷方式；
 - 测试临时目录放在 installer/obj/test-runs，避免受限环境对 %TEMP% 的重定向限制。
 
-本次开发验证结果：自动测试 0 failures，3 warnings；警告来自当前 Windows 沙箱对安装器进程的注册表/Shell 文件夹写入限制，见下节。另使用隔离 dummy payload 验证了删除锁：运行中的 vmlh-hook.dll 被占用时安装/卸载会提前拒绝并退出，解除占用后安装/卸载成功；卸载会删除 vmlh-hook.json。
+隔离测试只验证文件安装、检查、升级判定、修复、降级策略、卸载文件清理和数据目录逻辑；注册表与快捷方式依赖标准 Inno 指令，
+需在普通 Windows 用户会话做最终手工验证（见上面的验收清单）。
 
 手工验收清单（发布前在普通 Windows 用户会话执行）：
 
@@ -294,22 +300,11 @@ test-install.ps1 会先用 -TestMode 构建隔离版本，然后在 installer/ob
 - 在线更新在本地 HTTP 服务器和公共 HTTPS 地址上各验证一次；
 - 未签名安装包的 SmartScreen 行为；发布建议 Authenticode 签名。
 
-### 当前测试环境的限制
-
-本开发会话运行在受限 Windows 沙箱中。Inno Setup 进程（包括其子进程）被系统以受限令牌执行，导致：
-
-- 安装器的 [Registry] 写入被拒绝（生产模式会在写入 ARP/私有键时回滚退出）；
-- 无法在桌面/开始菜单创建 .lnk；
-- 卸载器无法删除 %LOCALAPPDATA%\VMwareLocaleHook.Test 测试数据目录；
-- 安装器默认 %TEMP% 被 RedirectionGuard/重定向限制，需要把 TEMP 指向普通可写目录。
-
-因此，测试构建（-TestMode，跳过注册表和 ARP）验证了文件安装、检查、升级判定、修复、降级策略、卸载文件清理和数据目录逻辑；生产构建的 ARP/快捷方式行为使用标准 Inno 指令，但需要在普通 Windows 会话做最终手工验证。
-
 ## 故障排查
 
 - 安装日志：使用 /LOG="路径" 重新运行；Inno 默认也会在临时目录生成 Setup Log。
-- 临时目录错误（无法创建 is-*.tmp）：把 %TEMP%/%TMP% 指向普通本地可写目录后重试；受限沙箱建议指向仓库外的普通目录。
-- 注册表/快捷方式访问被拒绝：确认不是在受限/沙箱会话中运行；普通 Windows 用户会话不会有该限制。测试模式可绕过注册表写入。
+- 临时目录错误（无法创建 is-*.tmp）：把 %TEMP%/%TMP% 指向普通本地可写目录后重试。
+- 注册表/快捷方式访问被拒绝：确认不是在受限或沙箱会话中运行；测试模式（-TestMode）可绕过注册表写入。
 - 升级/重装提示 vmlh-hook.dll 正在被占用：关闭 VMware Workstation 和虚拟网络编辑器，确认没有 vmware.exe/VMware 窗口后重试；0.1.1 安装器会在覆盖前检查文件锁，不会弹出 Inno 的覆盖失败对话框。
 - 卸载提示运行时文件被占用：关闭 VMware 后重新运行卸载程序；0.1.1 卸载器在删除前退出，不会留下半卸载目录。若旧版本已经留下 vmlh-hook.dll/vmlh-hook.json，关闭 VMware 后运行 0.1.1 安装程序覆盖安装，再卸载。
 - 安装范围冲突：先在“应用和功能”卸载旧范围，再重新安装。
@@ -369,5 +364,8 @@ CI 不运行 test-install.ps1，因为 GitHub 托管 runner 没有安装 VMware 
 - 在线更新默认不启用，需发布时配置更新源；不提供自动后台更新。
 - 安装包默认未签名；SmartScreen 行为取决于发布签名。
 - 旧版 install-runtime.ps1 安装不会被自动迁移/删除；新安装默认使用不同目录，只提示用户。
-- 机器级安装到 Program Files 时，普通用户无法在安装目录写入 vmlh-hook.json 侧车；核心已有回退到 %LOCALAPPDATA%\VMwareLocaleHook\hook.json 的逻辑。
-- 卸载器删除用户数据依赖当前用户权限；受限沙箱可能拒绝删除，普通用户会话正常。
+- “所有用户”安装位于 Program Files (x86)，普通用户无法在安装目录写入 vmlh-hook.json 侧车；核心已有回退到
+  %LOCALAPPDATA%\VMwareLocaleHook\hook.json 的逻辑。
+- 安装器未启用 ArchitecturesInstallIn64BitMode，因此是 32 位模式安装包。切换到 64 位模式前必须先迁移
+  已安装的 0.1.x：清理 HKLM\Software\WOW6432Node\VMwareLocaleHook，否则升级时会被判定为双范围安装。
+- 卸载器删除用户数据依赖当前用户权限；受限环境可能拒绝删除，普通用户会话正常。

@@ -1,3 +1,4 @@
+# Release is the default; pass -Release:$false to build a debug binary.
 param(
     [switch]$Release = $true
 )
@@ -11,8 +12,9 @@ if ($Release) {
 } else {
     cargo build
 }
+if ($LASTEXITCODE -ne 0) { throw ('cargo build failed with exit code ' + $LASTEXITCODE) }
 
 $out = if ($Release) { Join-Path $root 'target\release' } else { Join-Path $root 'target\debug' }
 Write-Host ''
 Write-Host 'Artifacts:'
-Get-ChildItem $out -Filter 'vmlh*' | ForEach-Object { '  ' + $_.FullName }
+Get-ChildItem $out -Filter 'vmlh*' -File | ForEach-Object { '  ' + $_.FullName }

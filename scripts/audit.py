@@ -14,18 +14,6 @@ SPEC_RE = re.compile(
     r"(I64|I32|ll|hh|h|l|L|q|j|z|t|w)?([diouxXeEfFgGaAcCsSpn])"
 )
 
-BRANDS = [
-    "VMware Workstation",
-    "VMware Fusion",
-    "VMware ESXi",
-    "VMware vSphere",
-    "VMware vCenter",
-    "VMware Tools",
-    "Broadcom",
-    "CEIP",
-    "TPM",
-]
-
 TERMS = {
     "zh_CN": [
         ("guest", ["客户操作系统", "来宾操作系统"], "客户机操作系统"),
@@ -84,9 +72,10 @@ def load_entries(pack: Path):
     for path in sorted((pack / "strings").glob("*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
-            if line:
-                entry = json.loads(line)
-                entries[entry["key"]] = entry
+            if not line or line.startswith("#"):
+                continue
+            entry = json.loads(line)
+            entries[entry["key"]] = entry
     return entries
 
 
@@ -134,6 +123,17 @@ def audit(pack: Path, locale: str, reference, text_map):
         target = entry.get("target", "")
         module = entry.get("module", "")
         status = entry.get("status", "")
+        if status == "machine" or "machine translation" in entry.get("note", "").lower():
+            add(
+                issues,
+                "error",
+                "machine",
+                key,
+                module,
+                source,
+                target,
+                "machine translation is not allowed in a release pack",
+            )
         if not target.strip():
             if status not in ("todo", "rejected"):
                 add(issues, "error", "empty-target", key, module, source, target, "empty translation")
@@ -161,15 +161,10 @@ def audit(pack: Path, locale: str, reference, text_map):
         if "\ufffd" in target or re.search(r"[\ue000-\uf8ff]", target):
             add(issues, "error", "bad-codepoint", key, module, source, target, "target contains replacement/private-use chars")
 
-        for brand in BRANDS:
-            if brand not in source:
-                continue
-            if brand == "VMware Workstation" and "工作站" in target:
-                add(issues, "error", "brand", key, module, source, target, "VMware Workstation translated as 工作站")
-            if brand == "VMware Tools" and "VMware 工具" in target:
-                add(issues, "error", "brand", key, module, source, target, "VMware Tools translated")
         if "Workstation" in source and "工作站" in target:
             add(issues, "error", "brand", key, module, source, target, "Workstation translated as 工作站")
+        if "VMware Tools" in source and "VMware 工具" in target:
+            add(issues, "error", "brand", key, module, source, target, "VMware Tools translated")
 
         for term, bad_variants, preferred in TERMS.get(locale, []):
             if term.lower() not in source.lower():
@@ -230,19 +225,18 @@ def audit(pack: Path, locale: str, reference, text_map):
             if ratio > 2.2:
                 add(issues, "warning", "length", key, module, source, target, f"length ratio {ratio:.2f}")
 
+    # A context-specific exception for one key suppresses the source-level
+    # warning for all keys sharing that source (for example 移除 vs 删除).
+    exception_sources = {
+        entry.get("source", "")
+        for key, entry in entries.items()
+        if (key, "same-source") in exceptions
+    }
     for source, targets in by_source.items():
-        if len(targets) <= 1:
-            continue
-        # A context-specific exception for one key suppresses the source-level
-        # warning for all keys sharing that source (for example 移除 vs 删除).
-        if any(
-            (key, "same-source") in exceptions
-            for key, entry in entries.items()
-            if entry.get("source") == source
-        ):
+        if len(targets) <= 1 or source in exception_sources:
             continue
         for key, entry in entries.items():
-            if entry.get("source") != source:
+            if entry.get("source") != source or not entry.get("target", "").strip():
                 continue
             add(
                 issues,
@@ -317,7 +311,7 @@ def markdown(report):
     for title, items in (("Errors", report["errors"]), ("Warnings", report["warnings"])):
         lines.append(f"## {title} ({len(items)})")
         lines.append("")
-        for item in items[:200]:
+        for item in items:
             lines.append(
                 f"- **{item['rule']}** key={item['key']} ({item['module']}): {item['message']}"
             )

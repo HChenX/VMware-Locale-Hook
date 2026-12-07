@@ -7,14 +7,14 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 
-use crate::font_util::wide_string;
+use crate::font_util::{is_cjk_face, preferred_face, set_face, wide_string};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use minhook::MinHook;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, GetObjectW, WindowFromDC, HDC, LOGFONTW,
+    CreateFontIndirectW, GetObjectW, WindowFromDC, DEFAULT_CHARSET, HDC, LOGFONTW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
 
@@ -35,7 +35,7 @@ type SelectObjectFn = unsafe extern "system" fn(HDC, *mut c_void) -> *mut c_void
 type GdipCreateFontFromLogfontWFn =
     unsafe extern "system" fn(*mut c_void, *const LOGFONTW, *mut *mut c_void) -> i32;
 
-type FontKey = (i32, i32, i32, u8, u8);
+type FontKey = (i32, i32, i32, u8, u8, u8, u8);
 static SELECT_FONTS: OnceLock<Mutex<HashMap<FontKey, usize>>> = OnceLock::new();
 
 const SYSTEM_FONT: i32 = 13;
@@ -138,15 +138,11 @@ unsafe fn cjk_font_for_object(object: *mut c_void) -> Option<*mut c_void> {
     {
         return None;
     }
+    if is_cjk_face(&current.lfFaceName) {
+        return None;
+    }
     let face = wide_string(current.lfFaceName.as_ptr()).to_ascii_lowercase();
-    if face.is_empty()
-        || face.contains("yahei")
-        || face.contains("simsun")
-        || face.contains("jhenghei")
-        || face.contains("simhei")
-        || face.contains("symbol")
-        || face.contains("mdl2")
-    {
+    if face.is_empty() || face.contains("symbol") || face.contains("mdl2") {
         return None;
     }
     let key = (
@@ -155,6 +151,8 @@ unsafe fn cjk_font_for_object(object: *mut c_void) -> Option<*mut c_void> {
         current.lfWeight,
         current.lfItalic,
         current.lfQuality,
+        current.lfUnderline,
+        current.lfStrikeOut,
     );
     let cache = SELECT_FONTS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut cache = cache.lock().ok()?;
@@ -162,12 +160,8 @@ unsafe fn cjk_font_for_object(object: *mut c_void) -> Option<*mut c_void> {
         return Some(*font as *mut c_void);
     }
     let mut replacement = current;
-    replacement.lfCharSet = windows_sys::Win32::Graphics::Gdi::DEFAULT_CHARSET;
-    let preferred = crate::font_util::preferred_face();
-    let limit = replacement.lfFaceName.len().saturating_sub(1);
-    let length = preferred.len().min(limit);
-    replacement.lfFaceName.fill(0);
-    replacement.lfFaceName[..length].copy_from_slice(&preferred[..length]);
+    replacement.lfCharSet = DEFAULT_CHARSET;
+    set_face(&mut replacement.lfFaceName, &preferred_face());
     let created = CreateFontIndirectW(&replacement);
     if created.is_null() {
         return None;
@@ -209,35 +203,19 @@ unsafe extern "system" fn get_stock_object(index: i32) -> *mut c_void {
     {
         return stock;
     }
-    let original_face = wide_string(logfont.lfFaceName.as_ptr()).to_ascii_lowercase();
-    if original_face.contains("yahei")
-        || original_face.contains("simsun")
-        || original_face.contains("jhenghei")
-        || original_face.contains("simhei")
-    {
+    if is_cjk_face(&logfont.lfFaceName) {
         return stock;
     }
-    // Preserve height/width/weight/quality: replacing a stock font with a
-    // different size changes dialog units and the whole dialog geometry.
-    let height = logfont.lfHeight;
-    let width = logfont.lfWidth;
-    let weight = logfont.lfWeight;
-    let italic = logfont.lfItalic;
-    let quality = logfont.lfQuality;
-    let pitch = logfont.lfPitchAndFamily;
-    let face = crate::font_util::preferred_face();
-    logfont.lfHeight = height;
-    logfont.lfWidth = width;
-    logfont.lfWeight = weight;
-    logfont.lfItalic = italic;
-    logfont.lfQuality = quality;
-    logfont.lfPitchAndFamily = pitch;
-    logfont.lfCharSet = windows_sys::Win32::Graphics::Gdi::DEFAULT_CHARSET;
-    let limit = logfont.lfFaceName.len().saturating_sub(1);
-    let length = face.len().min(limit);
-    logfont.lfFaceName.fill(0);
-    logfont.lfFaceName[..length].copy_from_slice(&face[..length]);
-    let created = create_font_indirect_w(&logfont);
+    // Keep every metric field from the stock font: a different size changes
+    // dialog units and the whole dialog geometry.
+    set_face(&mut logfont.lfFaceName, &preferred_face());
+    logfont.lfCharSet = DEFAULT_CHARSET;
+    let address = ORIGINAL_CREATE_FONT.load(Ordering::Relaxed);
+    if address == 0 {
+        return stock;
+    }
+    let create: CreateFontIndirectWFn = std::mem::transmute(address);
+    let created = create(&logfont);
     if created.is_null() {
         return stock;
     }
@@ -274,7 +252,7 @@ fn substitute(logfont: &mut LOGFONTW, include_dialog_faces: bool) -> bool {
         return false;
     }
     let lower = face.to_ascii_lowercase();
-    if is_cjk_face(&lower) {
+    if is_cjk_face(&logfont.lfFaceName) {
         return false;
     }
     if lower.contains("symbol")
@@ -300,21 +278,9 @@ fn substitute(logfont: &mut LOGFONTW, include_dialog_faces: bool) -> bool {
     {
         return false;
     }
-    let preferred = crate::font_util::preferred_face();
-    let limit = logfont.lfFaceName.len().saturating_sub(1);
-    let length = preferred.len().min(limit);
-    logfont.lfFaceName.fill(0);
-    logfont.lfFaceName[..length].copy_from_slice(&preferred[..length]);
-    logfont.lfCharSet = windows_sys::Win32::Graphics::Gdi::DEFAULT_CHARSET;
+    set_face(&mut logfont.lfFaceName, &preferred_face());
+    logfont.lfCharSet = DEFAULT_CHARSET;
     true
-}
-
-fn is_cjk_face(lower: &str) -> bool {
-    lower.contains("yahei")
-        || lower.contains("simsun")
-        || lower.contains("jhenghei")
-        || lower.contains("mingliu")
-        || lower.contains("simhei")
 }
 
 unsafe fn class_name(window: HWND) -> String {

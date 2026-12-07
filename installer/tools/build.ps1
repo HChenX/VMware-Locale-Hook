@@ -105,7 +105,6 @@ Add-Define $sb 'PayloadId' $payload.payloadId
 Add-Define $sb 'PayloadSize' ([string]$payload.totalSize)
 Add-Define $sb 'PayloadFileCount' ([string]$payload.fileCount)
 Add-Define $sb 'UpdateManifestUrl' $manifestUrl
-Add-Define $sb 'BuildTimestamp' $timestamp
 
 $configPath = Join-Path $installerDir 'generated\BuildConfig.iss'
 $configDir = Split-Path -Parent $configPath
@@ -153,7 +152,7 @@ $hashLines = @(
 if (Test-Path $updatePath) {
     $hashLines += ('{0}  update.txt' -f (Get-FileHash $updatePath -Algorithm SHA256).Hash.ToLowerInvariant())
 }
-Set-Content -Path (Join-Path $OutputDir 'SHA256SUMS.txt') -Value $hashLines -Encoding UTF8
+Set-Content -Path (Join-Path $OutputDir 'SHA256SUMS.txt') -Value $hashLines -Encoding ASCII
 
 $info = @(
     ('Version: {0}' -f $Version),

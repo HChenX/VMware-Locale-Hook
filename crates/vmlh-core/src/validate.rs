@@ -1,7 +1,7 @@
 //! Validation of message catalogs against an extracted English reference.
 //!
 //! VMware formats messages with printf-style specifiers. Translations are
-//! allowed to reorder arguments with positional specifiers (`%2`s`), but the
+//! allowed to reorder arguments with positional specifiers (`%2$s`), but the
 //! set of referenced arguments and their conversion types must stay
 //! identical. This module implements that semantic check.
 
@@ -190,7 +190,12 @@ pub fn check_pack(pack: &Pack, reference: &Reference) -> CheckReport {
         if entry.channel == "ui" {
             continue;
         }
-        if entry.status == "machine" || entry.note.to_ascii_lowercase().contains("machine translation") {
+        if entry.status == "machine"
+            || entry
+                .note
+                .to_ascii_lowercase()
+                .contains("machine translation")
+        {
             report.errors.push(Issue {
                 severity: Severity::Error,
                 key: key.clone(),
@@ -262,9 +267,7 @@ pub fn check_pack(pack: &Pack, reference: &Reference) -> CheckReport {
     report.stats.missing_reference_keys = reference
         .keys
         .iter()
-        .filter(|(key, entry)| {
-            !entry.source.trim().is_empty() && !pack.entries.contains_key(*key)
-        })
+        .filter(|(key, entry)| !entry.source.trim().is_empty() && !pack.entries.contains_key(*key))
         .count();
     report
 }

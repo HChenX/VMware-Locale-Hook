@@ -82,7 +82,7 @@ pub fn extract_reference(
     reference.install_dir = install_dir.display().to_string();
 
     let mut files = Vec::new();
-    collect_binaries(install_dir, install_dir, &mut files)?;
+    collect_binaries(install_dir, &mut files)?;
     files.sort();
 
     for path in files {
@@ -103,7 +103,7 @@ pub fn extract_reference(
     Ok(reference)
 }
 
-fn collect_binaries(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+fn collect_binaries(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -113,7 +113,7 @@ fn collect_binaries(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> std::io:
             if name == "messages" || name == "tools-upgraders" {
                 continue;
             }
-            collect_binaries(root, &path, out)?;
+            collect_binaries(&path, out)?;
         } else if file_type.is_file() {
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             if name.ends_with(".exe") || name.ends_with(".dll") {
@@ -121,7 +121,6 @@ fn collect_binaries(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> std::io:
             }
         }
     }
-    let _ = root;
     Ok(())
 }
 

@@ -9,7 +9,6 @@ var
   ExistingVersion: String;
   ExistingScope: String;
   ExistingDir: String;
-  ExistingSource: String;
   LegacyInstallDetected: Boolean;
   ExistingConflict: Boolean;
   MarkerAbort: Boolean;
@@ -55,6 +54,31 @@ begin
     Result := True
   else
     VmlhCloseHandle(Handle);
+end;
+
+function FindLockedRuntimeFile(const Dir: String): String;
+var
+  Path: String;
+begin
+  Path := AddBackslash(Dir) + 'vmlh-hook.dll';
+  if IsFileLocked(Path) then
+  begin
+    Result := Path;
+    Exit;
+  end;
+  Path := AddBackslash(Dir) + 'vmlh-run.exe';
+  if IsFileLocked(Path) then
+  begin
+    Result := Path;
+    Exit;
+  end;
+  Path := AddBackslash(Dir) + 'vmlh.exe';
+  if IsFileLocked(Path) then
+  begin
+    Result := Path;
+    Exit;
+  end;
+  Result := '';
 end;
 
 function TrimSlash(const S: String): String;
@@ -294,7 +318,7 @@ var
   Cmd, FileName, TextStr: String;
   Text: AnsiString;
   Code: Integer;
-  ExecOk: Boolean;
+  ExecOk, Loaded, WindowFound: Boolean;
 begin
   Result := False;
   FileName := ExpandConstant('{tmp}\vmlh-tasklist.txt');
@@ -305,26 +329,23 @@ begin
     ' exists=' + BoolText(FileExists(FileName)));
   if not ExecOk then
     Exit;
-  if not LoadStringFromFile(FileName, Text) then
+  Loaded := LoadStringFromFile(FileName, Text);
+  DeleteFile(FileName);
+  if not Loaded then
   begin
     Log('IsVmwareRunning: could not read tasklist output.');
     Exit;
   end;
   Log('IsVmwareRunning: tasklist bytes=' + IntToStr(Length(Text)));
-  DeleteFile(FileName);
   TextStr := Uppercase(Text);
+  WindowFound := FindWindowByClassName('VMUIFrame') <> 0;
   Result := (Pos('"VMWARE.EXE"', TextStr) > 0) or
             (Pos('"VMNETCFG.EXE"', TextStr) > 0) or
             (Pos('"VMWARE-VMX.EXE"', TextStr) > 0) or
-            (FindWindowByClassName('VMUIFrame') <> 0);
+            WindowFound;
   Log('IsVmwareRunning: tasklist=' + BoolText(Pos('"VMWARE.EXE"', TextStr) > 0) +
-    ' window=' + BoolText(FindWindowByClassName('VMUIFrame') <> 0) +
+    ' window=' + BoolText(WindowFound) +
     ' result=' + BoolText(Result));
-end;
-
-function ReadRegistryString(const Root: Integer; const SubKey, Value: String; var Data: String): Boolean;
-begin
-  Result := RegQueryStringValue(Root, SubKey, Value, Data);
 end;
 
 function ValidateInstallDir(const Dir: String): String;

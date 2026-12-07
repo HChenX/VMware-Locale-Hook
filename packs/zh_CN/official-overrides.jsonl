@@ -1,25 +1,30 @@
-{"key": "msg.checkpoint.inConsistentCoresPerSocket", "target": "挂起的映像包含一个 coresPerSocket 值 (%1$u)，该值与虚拟机的实际 coresPerSocket 值 (%2$u) 不匹配。", "reason": "format: %u 保持无符号整数", "status": "reviewed"}
-{"key": "msg.cui.VMTicketingVIM.queueTimeout", "target": "队列中的 MKS 票证获取操作在 %1$I64d 毫秒后超时", "reason": "format: %I64d", "status": "reviewed"}
-{"key": "msg.cui.certificateCheck.errorMsg.otherError", "target": "其他错误: %1$I64u。", "reason": "format: %I64u", "status": "reviewed"}
-{"key": "msg.cui.deviceMgr.cdDVDFormat", "target": "%1$I64d 个 CD/DVD", "reason": "format: %1$Id -> %1$I64d", "status": "reviewed"}
-{"key": "msg.cui.deviceMgr.floppiesFormat", "target": "%1$I64d 个软盘", "reason": "format: %1$Id -> %1$I64d", "status": "reviewed"}
-{"key": "msg.cui.deviceMgr.genericSCSIFormat", "target": "%1$I64d 个通用 SCSI", "reason": "format: %1$Id -> %1$I64d", "status": "reviewed"}
-{"key": "msg.cui.deviceMgr.numCPUFormat", "target": "%1$I64d 个 CPU 内核", "reason": "format: %1$Id -> %1$I64d", "status": "reviewed"}
-{"key": "msg.cui.deviceMgr.parallelsFormat", "target": "%1$I64d 个并行端口", "reason": "format: %1$Id -> %1$I64d", "status": "reviewed"}
-{"key": "msg.cui.deviceMgr.serialsFormat", "target": "%1$I64d 个串行端口", "reason": "format: %1$Id -> %1$I64d", "status": "reviewed"}
-{"key": "msg.cui.deviceMgr.usbsFormat", "target": "%1$I64d 个 USB 控制器", "reason": "format: %1$Id -> %1$I64d", "status": "reviewed"}
-{"key": "msg.cui.ovftool.manyErrors", "target": "导入操作失败并出现 %1$I64u 个以上的错误。您尝试导入的 ovf 可能已损坏，或者是不支持的旧版本。前 %2$I64u 个错误如下: |0A|0A", "reason": "format: %I64u", "status": "reviewed"}
-{"key": "msg.cui.restrictedVM.errorMsg.unsupported", "target": "不支持受限制的虚拟机。", "reason": "semantic: current English has no %s", "status": "reviewed"}
-{"key": "msg.e.invalidCompressionLevel", "target": "指定的压缩级别 (%1$d) 无效。", "reason": "format: %d", "status": "reviewed"}
-{"key": "msg.menu.topologyMenu.accessibleItemFormat", "target": "布局 &%1$I64u", "reason": "format: %I64u", "status": "reviewed"}
-{"key": "msg.menu.topologyMenu.currentAccessibleItemFormat", "target": "布局 &%1$I64u (当前)", "reason": "format: %I64u", "status": "reviewed"}
-{"key": "msg.menu.topologyMenu.currentItemFormat", "target": "布局 %1$I64u (当前)", "reason": "format: %I64u", "status": "reviewed"}
-{"key": "msg.menu.topologyMenu.itemFormat", "target": "布局 %1$I64u", "reason": "format: %I64u", "status": "reviewed"}
-{"key": "msg.serial.full.length", "target": "序列号的长度 (%1$I64u 个字符)无效。应当为 %2$u 个字符。|0A", "reason": "format: %I64u", "status": "reviewed"}
+{"key": "msg.checkpoint.inConsistentCoresPerSocket", "target": "挂起的映像包含一个 coresPerSocket 值 (%1$u)，该值与虚拟机的实际 coresPerSocket 值 (%2$u) 不匹配。", "reason": "format: current English uses %u for both arguments", "status": "reviewed"}
+{"key": "msg.cui.VMTicketingVIM.queueTimeout", "target": "队列中的 MKS 票证获取操作在 %1$I64d 毫秒后超时", "reason": "format: current English uses %I64d", "status": "reviewed"}
+{"key": "msg.cui.certificateCheck.errorMsg.otherError", "target": "其他错误: %1$I64u。", "reason": "format: current English uses %I64u", "status": "reviewed"}
+{"key": "msg.cui.deviceMgr.cdDVDFormat", "target": "%1$I64d 个 CD/DVD", "reason": "format: official %1$Id is not a valid conversion, current English uses %I64d", "status": "reviewed"}
+{"key": "msg.cui.deviceMgr.floppiesFormat", "target": "%1$I64d 个软盘", "reason": "format: official %1$Id is not a valid conversion, current English uses %I64d", "status": "reviewed"}
+{"key": "msg.cui.deviceMgr.genericSCSIFormat", "target": "%1$I64d 个通用 SCSI", "reason": "format: official %1$Id is not a valid conversion, current English uses %I64d", "status": "reviewed"}
+{"key": "msg.cui.deviceMgr.numCPUFormat", "target": "%1$I64d 个 CPU 内核", "reason": "format: official %1$Id is not a valid conversion, current English uses %I64d", "status": "reviewed"}
+{"key": "msg.cui.deviceMgr.parallelsFormat", "target": "%1$I64d 个并行端口", "reason": "format: official %1$Id is not a valid conversion, current English uses %I64d", "status": "reviewed"}
+{"key": "msg.cui.deviceMgr.serialsFormat", "target": "%1$I64d 个串行端口", "reason": "format: official %1$Id is not a valid conversion, current English uses %I64d", "status": "reviewed"}
+{"key": "msg.cui.deviceMgr.usbsFormat", "target": "%1$I64d 个 USB 控制器", "reason": "format: official %1$Id is not a valid conversion, current English uses %I64d", "status": "reviewed"}
+{"key": "msg.cui.ovftool.manyErrors", "target": "导入操作失败并出现 %1$I64u 个以上的错误。您尝试导入的 ovf 可能已损坏，或者是不支持的旧版本。前 %2$I64u 个错误如下: |0A|0A", "reason": "format: current English uses %I64u", "status": "reviewed"}
+{"key": "msg.cui.restrictedVM.errorMsg.unsupported", "target": "不支持受限制的虚拟机。", "reason": "semantic: current English has no %s argument", "status": "reviewed"}
+{"key": "msg.e.invalidCompressionLevel", "target": "指定的压缩级别 (%1$d) 无效。", "reason": "format: current English uses %d", "status": "reviewed"}
+{"key": "msg.menu.topologyMenu.accessibleItemFormat", "target": "布局 &%1$I64u", "reason": "format: current English uses %I64u", "status": "reviewed"}
+{"key": "msg.menu.topologyMenu.currentAccessibleItemFormat", "target": "布局 &%1$I64u (当前)", "reason": "format: current English uses %I64u", "status": "reviewed"}
+{"key": "msg.menu.topologyMenu.currentItemFormat", "target": "布局 %1$I64u (当前)", "reason": "format: current English uses %I64u", "status": "reviewed"}
+{"key": "msg.menu.topologyMenu.itemFormat", "target": "布局 %1$I64u", "reason": "format: current English uses %I64u", "status": "reviewed"}
+{"key": "msg.serial.full.length", "target": "序列号的长度 (%1$I64u 个字符)无效。应当为 %2$u 个字符。|0A", "reason": "format: official %1$Iu, current English uses %1$I64u", "status": "reviewed"}
 {"key": "msg.vmui.wsProFmt", "target": "%1$s Pro", "reason": "semantic: current English has no edition number", "status": "reviewed"}
-{"key": "msg.vvtd.dvxNotSupported", "target": "无法打开虚拟机电源，因为 VT-D 虚拟化与当前虚拟机版本“%1$d”的增强型 DirectPath I/O 不兼容。最低要求版本为“%2$d”。", "reason": "semantic: current English requires minimum version", "status": "reviewed"}
-{"key":"msg.cui.fullscreenMgr.noMultiMon.badVersion","target":"虚拟机硬件版本必须是 Workstation 6 或更高版本。","reason":"glossary: add 版本 to official wording","status":"reviewed"}
-{"key":"msg.wui.dlgEncryptionPassword.remember","target":"在凭据管理器中记住此虚拟机的密码(&R)","reason":"glossary: official wording omitted 虚拟机","status":"reviewed"}
-{"key":"msg.wui.proppage.advanced.info.mitigationEnabled","target":"启用侧通道缓解可能会降低虚拟机性能。","reason":"glossary: official wording omitted 虚拟机","status":"reviewed"}
-{"key":"msg.wui.proppage.advanced.templateVM","target":"将此虚拟机用作链接克隆&模板","reason":"glossary: official wording omitted 虚拟机","status":"reviewed"}
-{"key":"msg.wui.proppage.general.version","target":"版本(&V)：","reason":"consistency with metadata.lblVersion and text-map canonical target","status":"reviewed"}
+{"key": "msg.vvtd.dvxNotSupported", "target": "无法打开虚拟机电源，因为 VT-D 虚拟化与当前虚拟机版本“%1$d”的增强型 DirectPath I/O 不兼容。最低要求版本为“%2$d”。", "reason": "semantic: current English requires the minimum version arguments", "status": "reviewed"}
+{"key": "msg.cui.fullscreenMgr.noMultiMon.badVersion", "target": "虚拟机硬件版本必须是 Workstation 6 或更高版本。", "reason": "wording: current English says 'hardware version', official translated the older 'hardware'", "status": "reviewed"}
+{"key": "msg.wui.dialog.usbArbitratorDlg.chkRemember", "target": "记住我的选择，以后不再询问(&R)", "reason": "accelerator: official dropped the (&R) mnemonic of '&Remember'", "status": "reviewed"}
+{"key": "msg.wui.dlgEncryptionPassword.encryptionType", "target": "选择加密类型", "reason": "accelerator: the English label has no mnemonic, official added a stray (&T)", "status": "reviewed"}
+{"key": "msg.wui.dlgEncryptionPassword.encryptionTypeFull", "target": "此虚拟机的所有文件 (.vmdk、.vmx 等)(&A)", "reason": "semantic: official still carries the pre-26.0.1 'are encrypted' clause; mnemonic (&A) restored", "status": "reviewed"}
+{"key": "msg.wui.dlgEncryptionPassword.encryptionTypePartial", "target": "只有支持 TPM 所需的文件 (.nvram、.vmss、.vmem、.vmx、.vmsn)(&O)", "reason": "semantic: official still carries the pre-26.0.1 'are encrypted' clause; mnemonic (&O) restored", "status": "reviewed"}
+{"key": "msg.wui.dlgEncryptionPassword.remember", "target": "在凭据管理器中记住此虚拟机的密码(&R)", "reason": "wording: current English names the virtual machine, official translated the older 'on this computer'", "status": "reviewed"}
+{"key": "msg.wui.proppage.advanced.info.mitigationEnabled", "target": "启用侧通道缓解可能会降低虚拟机性能。", "reason": "wording: current English says 'virtual machine performance'", "status": "reviewed"}
+{"key": "msg.wui.proppage.advanced.templateVM", "target": "将此虚拟机用作链接克隆模板(&T)", "reason": "wording: current English says 'linked clone template'; mnemonic moved to (&T)", "status": "reviewed"}
+{"key": "msg.wui.proppage.encryption.title", "target": "加密", "reason": "mistranslation: official mapped 'Encryption' to 访问控制, the same English also feeds gbxEncryption", "status": "reviewed"}
+{"key": "msg.wui.proppage.general.version", "target": "版本(&V)：", "reason": "punctuation: full-width colon keeps this label consistent with the other metadata labels in the same dialog", "status": "reviewed"}

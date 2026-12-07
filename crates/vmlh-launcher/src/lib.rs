@@ -68,7 +68,6 @@ struct HookSidecar {
     locale: String,
     catalog: String,
     install_dir: String,
-    pack_dir: String,
     log_dir: String,
     resources: BTreeMap<String, String>,
     text_map: String,
@@ -82,51 +81,60 @@ struct PreparedCatalog {
     text_map: Option<PathBuf>,
 }
 
+/// Consume the value that follows a flag.
+fn take_value<'a>(args: &'a [OsString], index: &mut usize, flag: &str) -> Result<&'a OsStr> {
+    let value = args
+        .get(*index)
+        .with_context(|| format!("{flag} requires a value"))?;
+    *index += 1;
+    Ok(value.as_os_str())
+}
+
 /// Entry point used by the binary.
 pub fn run_from_args(args: Vec<OsString>) -> Result<i32> {
     let mut options = LaunchOptions::default();
     let mut index = 0usize;
     let mut passthrough = false;
     while index < args.len() {
-        let argument = args[index].to_string_lossy();
-        if passthrough {
-            options.vmware_args.push(argument.into_owned());
-        } else {
-            match argument.as_ref() {
-                "--" => passthrough = true,
-                "--locale" => {
-                    index += 1;
-                    options.locale = args
-                        .get(index)
-                        .map(|value| value.to_string_lossy().into_owned());
-                }
-                "--pack" => {
-                    index += 1;
-                    options.packs.push(PathBuf::from(
-                        args.get(index).context("--pack requires a directory")?,
-                    ));
-                }
-                "--reference" => {
-                    index += 1;
-                    options.reference = args.get(index).map(PathBuf::from);
-                }
-                "--install-dir" => {
-                    index += 1;
-                    options.install_dir = args.get(index).map(PathBuf::from);
-                }
-                "--catalog" => {
-                    index += 1;
-                    options.catalog = args.get(index).map(PathBuf::from);
-                }
-                "--legacy-ja" => options.legacy_ja = true,
-                "--help" | "-h" => {
-                    println!("{}", usage());
-                    return Ok(0);
-                }
-                other => options.vmware_args.push(other.to_string()),
-            }
-        }
+        let argument = args[index].to_string_lossy().into_owned();
         index += 1;
+        if passthrough {
+            options.vmware_args.push(argument);
+            continue;
+        }
+        match argument.as_str() {
+            "--" => passthrough = true,
+            "--locale" => {
+                options.locale = Some(
+                    take_value(&args, &mut index, "--locale")?
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+            "--pack" => options
+                .packs
+                .push(PathBuf::from(take_value(&args, &mut index, "--pack")?)),
+            "--reference" => {
+                options.reference =
+                    Some(PathBuf::from(take_value(&args, &mut index, "--reference")?));
+            }
+            "--install-dir" => {
+                options.install_dir = Some(PathBuf::from(take_value(
+                    &args,
+                    &mut index,
+                    "--install-dir",
+                )?));
+            }
+            "--catalog" => {
+                options.catalog = Some(PathBuf::from(take_value(&args, &mut index, "--catalog")?));
+            }
+            "--legacy-ja" => options.legacy_ja = true,
+            "--help" | "-h" => {
+                println!("{}", usage());
+                return Ok(0);
+            }
+            other => options.vmware_args.push(other.to_string()),
+        }
     }
     launch(options)
 }
@@ -172,7 +180,8 @@ pub fn detect_install_dir() -> Option<PathBuf> {
     None
 }
 
-pub fn product_version(install_dir: &Path) -> String {
+/// Product version reported by the VMware registry entry, or `unknown`.
+pub fn product_version() -> String {
     for key in REGISTRY_KEYS {
         if let Some(found) = registry_string(key, "ProductVersion") {
             if !found.is_empty() {
@@ -180,7 +189,6 @@ pub fn product_version(install_dir: &Path) -> String {
             }
         }
     }
-    let _ = install_dir;
     "unknown".to_string()
 }
 
@@ -219,7 +227,7 @@ fn launch(options: LaunchOptions) -> Result<i32> {
         "launch locale={} catalog={} version={}",
         prepared.locale,
         prepared.catalog.display(),
-        product_version(&install_dir)
+        product_version()
     ));
 
     let parameters = build_parameters(&prepared.locale, &options.vmware_args);
@@ -298,7 +306,7 @@ fn prepare_catalog(
         .map(|directory| directory.join("text-map.json"))
         .find(|path| path.is_file());
     let result = compose(&packs, reference.as_ref());
-    let version = sanitize_component(&product_version(install_dir));
+    let version = sanitize_component(&product_version());
     let directory = data_root().join("cache").join(version);
     fs::create_dir_all(&directory)
         .with_context(|| format!("cannot create cache directory {}", directory.display()))?;
@@ -352,16 +360,6 @@ fn write_sidecars(hook_dll: &Path, prepared: &PreparedCatalog, install_dir: &Pat
         locale: prepared.locale.clone(),
         catalog: prepared.catalog.display().to_string(),
         install_dir: install_dir.display().to_string(),
-        pack_dir: prepared
-            .resources
-            .values()
-            .next()
-            .and_then(|path| {
-                Path::new(path)
-                    .parent()
-                    .map(|parent| parent.display().to_string())
-            })
-            .unwrap_or_default(),
         log_dir: log_dir().display().to_string(),
         resources: prepared.resources.clone(),
         text_map: prepared

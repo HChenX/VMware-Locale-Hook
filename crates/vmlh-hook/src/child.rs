@@ -31,18 +31,6 @@ const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
 const PROCESS_VM_OPERATION: u32 = 0x0008;
 const PROCESS_VM_WRITE: u32 = 0x0020;
 
-/// Processes that render VMware UI. They receive the full hook set (text,
-/// fonts, layout, menus). Other executables below the installation directory
-/// still receive the hook so they can read the localized catalog and propagate
-/// injection to their own children, but run in a file-only profile.
-const UI_EXES: [&str; 5] = [
-    "vmware.exe",
-    "vmnetcfg.exe",
-    "vmware-tray.exe",
-    "vmware-kvm.exe",
-    "vmware-remotemks.exe",
-];
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct InjectionPlan {
     target: String,
@@ -109,19 +97,18 @@ unsafe extern "system" fn create_process_w(
     } else {
         creation_flags
     };
-    let owned_command_line: Option<Vec<u16>> = if plan.as_ref().is_some_and(|plan| plan.append_locale)
-        && !command_line.is_null()
-    {
-        let line = crate::wide_string(command_line);
-        if has_locale_argument(&line) {
-            None
+    let owned_command_line: Option<Vec<u16>> =
+        if plan.as_ref().is_some_and(|plan| plan.append_locale) && !command_line.is_null() {
+            let line = crate::wide_string(command_line);
+            if has_locale_argument(&line) {
+                None
+            } else {
+                let locale = crate::configured_locale().unwrap_or_else(|| "zh_CN".to_string());
+                Some(wide_nul(&format!("{line} --locale {locale}")))
+            }
         } else {
-            let locale = crate::configured_locale().unwrap_or_else(|| "zh_CN".to_string());
-            Some(wide_nul(&format!("{line} --locale {locale}")))
-        }
-    } else {
-        None
-    };
+            None
+        };
     let effective_command_line = owned_command_line
         .as_ref()
         .map(|value| value.as_ptr() as *mut u16)
@@ -181,7 +168,7 @@ fn injection_plan(target: &str, current_directory: *const u16) -> Option<Injecti
     if !name.ends_with(".exe") {
         return None;
     }
-    let ui = UI_EXES.contains(&name.as_str());
+    let ui = crate::is_ui_process(&name);
     let append_locale = ui && (name == "vmware.exe" || name == "vmnetcfg.exe");
     Some(InjectionPlan {
         target: resolved,
@@ -195,15 +182,25 @@ fn resolve_target_path(target: &str, current_directory: *const u16) -> Option<St
         return None;
     }
     let path = Path::new(target);
-    if path.is_absolute() {
-        return Some(path.to_string_lossy().into_owned());
-    }
-    let base = if current_directory.is_null() {
-        std::env::current_dir().ok()?
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        PathBuf::from(crate::wide_string(current_directory))
+        let base = if current_directory.is_null() {
+            std::env::current_dir().ok()?
+        } else {
+            PathBuf::from(crate::wide_string(current_directory))
+        };
+        base.join(path)
     };
-    let joined = base.join(path);
+    // `under_install_dir` compares prefixes, so a path that climbs out of the
+    // directory it was resolved against ("...\Workstation\..\..\cmd.exe")
+    // would still pass the prefix test and get injected. Refuse traversal.
+    if joined
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return None;
+    }
     Some(joined.to_string_lossy().into_owned())
 }
 

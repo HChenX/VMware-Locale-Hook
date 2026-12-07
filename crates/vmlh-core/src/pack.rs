@@ -193,18 +193,6 @@ impl Pack {
         }
         Ok(any)
     }
-
-    /// Absolute resource paths for this pack, keyed by resource kind.
-    pub fn resolve_resources(&self) -> BTreeMap<String, String> {
-        let mut resolved = BTreeMap::new();
-        for (kind, relative) in &self.manifest.resources {
-            let path = self.dir.join(relative);
-            if path.is_file() {
-                resolved.insert(kind.clone(), path.display().to_string());
-            }
-        }
-        resolved
-    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

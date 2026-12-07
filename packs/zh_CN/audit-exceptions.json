@@ -27,22 +27,7 @@
       "reason": "official 17.6.4 uses context-specific wording for the same English source; both are intentional."
     },
     {
-      "key": "msg.wui.proppage.encryption.gbxEncryption",
-      "rule": "same-source",
-      "reason": "official 17.6.4 uses context-specific wording for the same English source; both are intentional."
-    },
-    {
-      "key": "msg.wui.proppage.encryption.title",
-      "rule": "same-source",
-      "reason": "official 17.6.4 uses context-specific wording for the same English source; both are intentional."
-    },
-    {
       "key": "msg.wui.dialog.messageLog.extraDetail",
-      "rule": "text-map",
-      "reason": "the runtime flat source map can carry only one target; the catalog entry keeps the context-specific official text."
-    },
-    {
-      "key": "msg.wui.proppage.encryption.title",
       "rule": "text-map",
       "reason": "the runtime flat source map can carry only one target; the catalog entry keeps the context-specific official text."
     },

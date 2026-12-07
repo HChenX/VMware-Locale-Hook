@@ -14,8 +14,8 @@ pub(crate) fn contains_cjk(text: &[u16]) -> bool {
 }
 
 pub(crate) fn is_cjk_face(face: &[u16; 32]) -> bool {
-    let name = wide_string(face.as_ptr());
-    ["YaHei", "SimSun", "JhengHei", "MingLiU", "SimHei"]
+    let name = wide_string(face.as_ptr()).to_ascii_lowercase();
+    ["yahei", "simsun", "jhenghei", "mingliu", "simhei"]
         .iter()
         .any(|candidate| name.contains(candidate))
 }
@@ -79,7 +79,9 @@ fn windows_directory() -> PathBuf {
             buffer.len() as u32,
         )
     } as usize;
-    if length == 0 {
+    // A too-small buffer makes the API return the required size, which can be
+    // larger than the local buffer; never slice past it.
+    if length == 0 || length > buffer.len() {
         return PathBuf::from(".");
     }
     PathBuf::from(String::from_utf16_lossy(&buffer[..length]))

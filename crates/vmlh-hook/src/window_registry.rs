@@ -13,7 +13,7 @@ use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, MapWindowPoints};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetParent, GetWindow, GetWindowRect, IsWindowVisible, SetWindowPos, GW_CHILD,
-    GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOSIZE,
+    GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
 };
 
 thread_local! {
@@ -37,7 +37,7 @@ fn enter_busy() -> Option<BusyGuard> {
     Some(BusyGuard)
 }
 
-/// Called from NtUserShowWindow after a successful show.
+/// Called after a dialog is shown or created.
 pub unsafe fn discover_show(window: HWND) {
     if window.is_null() {
         return;
@@ -54,14 +54,17 @@ pub unsafe fn discover_show(window: HWND) {
             let mut sizes = sizes.borrow_mut();
             let mut rect: RECT = std::mem::zeroed();
             GetWindowRect(window, &mut rect);
-            sizes.insert(window as isize, (rect.right - rect.left, rect.bottom - rect.top));
+            sizes.insert(
+                window as isize,
+                (rect.right - rect.left, rect.bottom - rect.top),
+            );
         });
         repair_nested_pages(window);
         crate::layout::schedule(window);
     }
 }
 
-/// Called from NtUserSetWindowPos/NtUserMoveWindow.  Geometry changes are only
+/// Called after ShowWindow/SetWindowPos/MoveWindow.  Geometry changes are only
 /// used to repair an already-overlapping composite page; they do not schedule a
 /// general layout pass, which would create a layout storm.
 pub unsafe fn discover_geometry(window: HWND) {
@@ -143,7 +146,9 @@ unsafe fn fix_composite_page(parent: HWND, page: HWND) {
     if button_top == i32::MAX || page_rect.bottom <= button_top - 4 {
         return;
     }
-    let target_height = (button_top - 6 - page_rect.top).max(32);
+    // Clamping to the button row only makes sense if a usable page area is
+    // left above it.
+    let target_height = button_top - 6 - page_rect.top;
     if target_height <= 32 {
         return;
     }

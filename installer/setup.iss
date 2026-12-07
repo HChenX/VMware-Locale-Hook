@@ -69,8 +69,8 @@ Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "resources\vmlh.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autodesktop}\{#MyShortcutName}"; Filename: "{app}\vmlh-run.exe"; WorkingDir: "{app}"; IconFilename: "{code:GetIconPath}"; Comment: "Launch VMware Workstation with the locale hook"; Tasks: desktopicon
-Name: "{autoprograms}\{#MyGroupName}\{#MyShortcutName}"; Filename: "{app}\vmlh-run.exe"; WorkingDir: "{app}"; IconFilename: "{code:GetIconPath}"; Comment: "Launch VMware Workstation with the locale hook"; Tasks: startmenuicon
+Name: "{autodesktop}\{#MyShortcutName}"; Filename: "{app}\vmlh-run.exe"; WorkingDir: "{app}"; IconFilename: "{code:GetIconPath}"; Comment: "{cm:LaunchProgram}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyGroupName}\{#MyShortcutName}"; Filename: "{app}\vmlh-run.exe"; WorkingDir: "{app}"; IconFilename: "{code:GetIconPath}"; Comment: "{cm:LaunchProgram}"; Tasks: startmenuicon
 Name: "{autoprograms}\{#MyGroupName}\卸载 VMware Locale Hook"; Filename: "{uninstallexe}"; Tasks: startmenuicon
 
 #ifndef NoRegistry

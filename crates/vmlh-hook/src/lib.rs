@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+pub(crate) use crate::font_util::{wide_nul, wide_string};
 use minhook::MinHook;
 use serde::Deserialize;
 use vmlh_core::paths::{plan_redirect, HookConfig, Redirect};
@@ -84,8 +85,6 @@ struct SidecarConfig {
     #[serde(default)]
     install_dir: String,
     #[serde(default)]
-    pack_dir: String,
-    #[serde(default)]
     log_dir: String,
     #[serde(default)]
     resources: BTreeMap<String, String>,
@@ -109,7 +108,6 @@ fn config_from_environment() -> Option<(HookConfig, String)> {
         locale: std::env::var("VMLH_LOCALE").unwrap_or_default(),
         catalog: catalog.display().to_string(),
         install_dir: std::env::var("VMLH_INSTALL_DIR").unwrap_or_default(),
-        pack_dir: std::env::var("VMLH_PACK_DIR").unwrap_or_default(),
         force_catalog: std::env::var("VMLH_FORCE_CATALOG").ok().as_deref() != Some("0"),
         resources,
     };
@@ -117,14 +115,11 @@ fn config_from_environment() -> Option<(HookConfig, String)> {
 }
 
 unsafe fn config_from_sidecar(module: HMODULE) -> Option<(HookConfig, String)> {
-    let mut buffer = vec![0u16; 32768];
-    let length = GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) as usize;
-    if length == 0 {
+    let path = module_path(module);
+    if path.as_os_str().is_empty() {
         return None;
     }
-    let module_path = PathBuf::from(String::from_utf16_lossy(&buffer[..length]));
-    let mut candidates = Vec::new();
-    candidates.push(module_path.with_file_name("vmlh-hook.json"));
+    let mut candidates = vec![path.with_file_name("vmlh-hook.json")];
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         candidates.push(
             PathBuf::from(local)
@@ -150,7 +145,6 @@ unsafe fn config_from_sidecar(module: HMODULE) -> Option<(HookConfig, String)> {
         locale: parsed.locale,
         catalog: catalog.display().to_string(),
         install_dir: parsed.install_dir,
-        pack_dir: parsed.pack_dir,
         force_catalog: true,
         resources,
     };
@@ -412,16 +406,22 @@ unsafe fn current_process_name() -> &'static str {
     })
 }
 
-fn is_ui_process(name: &str) -> bool {
-    [
-        "vmware.exe",
-        "vmnetcfg.exe",
-        "vmware-tray.exe",
-        "vmware-kvm.exe",
-        "vmware-remotemks.exe",
-    ]
-    .iter()
-    .any(|candidate| name.eq_ignore_ascii_case(candidate))
+/// Executables that render VMware UI. They receive the full hook set (text,
+/// fonts, layout, menus). Other executables below the installation directory
+/// still receive the hook so they can read the localized catalog and propagate
+/// injection to their own children, but run in a file-only profile.
+const UI_EXES: [&str; 5] = [
+    "vmware.exe",
+    "vmnetcfg.exe",
+    "vmware-tray.exe",
+    "vmware-kvm.exe",
+    "vmware-remotemks.exe",
+];
+
+pub(crate) fn is_ui_process(name: &str) -> bool {
+    UI_EXES
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
 unsafe fn redirect_target(path: *const u16) -> Option<String> {
@@ -464,9 +464,6 @@ unsafe fn is_locale_directory(path: *const u16) -> bool {
     let rest = &text[index + marker.len()..];
     !rest.is_empty() && !rest.contains('\\') && rest.eq_ignore_ascii_case(&config.locale)
 }
-
-use crate::font_util::wide_nul;
-pub(crate) use crate::font_util::wide_string;
 
 fn log_file() -> Option<&'static Mutex<File>> {
     if let Some(file) = LOG.get() {

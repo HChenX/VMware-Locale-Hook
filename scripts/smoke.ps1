@@ -21,7 +21,7 @@ function Resolve-InstallDir {
 }
 
 function Resolve-Binary([string]$name) {
-    foreach ($key in @('HKCU:\Software\VMwareLocaleHook', 'HKLM:\Software\VMwareLocaleHook')) {
+    foreach ($key in @('HKCU:\Software\VMwareLocaleHook', 'HKLM:\Software\VMwareLocaleHook', 'HKLM:\Software\WOW6432Node\VMwareLocaleHook')) {
         try {
             $installed = (Get-ItemProperty -Path $key -ErrorAction Stop).InstallDir
             if ($installed) {
@@ -30,9 +30,10 @@ function Resolve-Binary([string]$name) {
             }
         } catch { }
     }
-    $installed = Join-Path $env:LOCALAPPDATA 'Programs\VMLH'
-    $candidate = Join-Path $installed $name
-    if (Test-Path $candidate) { return $candidate }
+    foreach ($programs in @('VMware Locale Hook', 'VMLH')) {
+        $candidate = Join-Path (Join-Path $env:LOCALAPPDATA 'Programs') (Join-Path $programs $name)
+        if (Test-Path $candidate) { return $candidate }
+    }
     foreach ($profile in @('x86_64-pc-windows-gnu\release', 'x86_64-pc-windows-gnu\debug', 'release', 'debug')) {
         $candidate = Join-Path $root (Join-Path ('target\' + $profile) $name)
         if (Test-Path $candidate) { return $candidate }
@@ -45,7 +46,7 @@ $messages = Join-Path $install 'messages'
 $vmlh = Resolve-Binary 'vmlh.exe'
 $runner = Resolve-Binary 'vmlh-run.exe'
 $reference = Join-Path $root 'reference.json'
-$packPath = if ($Pack) { (Resolve-Path $Pack).Path } else { (Resolve-Path (Join-Path $root 'packs\zh_CN')).Path }
+$packPath = if ($Pack) { (Resolve-Path $Pack).Path } else { (Resolve-Path (Join-Path $root ('packs\' + $Locale))).Path }
 
 $before = Get-ChildItem $messages -Recurse -File | Get-FileHash -Algorithm SHA256 | Sort-Object Path | ConvertTo-Json -Compress
 if (-not (Test-Path $reference)) {
