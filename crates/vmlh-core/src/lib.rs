@@ -9,6 +9,7 @@ pub mod extract;
 pub mod locale;
 pub mod pack;
 pub mod paths;
+pub mod pe;
 pub mod validate;
 pub mod vmsg;
 

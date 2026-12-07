@@ -50,7 +50,8 @@
 
 ## 子进程
 
-- `CreateProcessW`（主路径）拦截后代进程；目标必须位于 VMware 安装目录内。
+- `CreateProcessW`（主路径）拦截后代进程；目标必须位于 VMware 安装目录内，且 PE 架构必须与 Hook DLL 相同
+  （32 位 VMware 启动的 `x64\vmware-vmx.exe` 会被跳过，日志记录 `inject_skip_bitness`）。
 - UI profile：`vmware.exe`、`vmnetcfg.exe`、`vmware-tray.exe`、`vmware-kvm.exe`、
   `vmware-remotemks.exe`，安装全部 Hook；安装目录下的其他 exe 为 file-only profile。
 - 注入使用 `CREATE_SUSPENDED` + `CreateRemoteThread(LoadLibraryW)`；调用方没有要求挂起时，

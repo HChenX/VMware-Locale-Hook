@@ -1,15 +1,18 @@
 { System, VMware, existing-install, path and process checks. }
 
+{ Read a VMware registry value from whichever view holds it. A leftover key
+  from an older uninstall can exist with empty values, so empty data is treated
+  as "not found" and the next view is tried. }
 function QueryVmwareValue(const SubKey, Value: String; var Data: String): Boolean;
 begin
-  Result := True;
-  if IsWin64 and RegQueryStringValue(HKLM64, SubKey, Value, Data) then
-    Exit;
-  if RegQueryStringValue(HKLM32, SubKey, Value, Data) then
-    Exit;
-  if RegQueryStringValue(HKLM, SubKey, Value, Data) then
-    Exit;
+  Data := '';
   Result := False;
+  if IsWin64 and RegQueryStringValue(HKLM64, SubKey, Value, Data) and (Data <> '') then
+    Result := True
+  else if RegQueryStringValue(HKLM32, SubKey, Value, Data) and (Data <> '') then
+    Result := True
+  else if RegQueryStringValue(HKLM, SubKey, Value, Data) and (Data <> '') then
+    Result := True;
 end;
 
 procedure DetectVmware;
@@ -22,7 +25,7 @@ begin
   VMwareInstall := '';
   VMwareVersion := '';
   VMwareFound := False;
-  VMware64 := False;
+  VMwareBits := 0;
   VMwareMessagesFound := False;
 
   QueryVmwareValue('SOFTWARE\VMware, Inc.\VMware Workstation', 'InstallPath', Data);
@@ -54,16 +57,24 @@ begin
   VMwareFound := True;
   VMwareMessagesFound := DirExists(AddBackslash(VMwareInstall) + 'messages');
 
+  { Workstation 25H2 ships a 32-bit vmware.exe; both architectures are supported. }
   BinaryType := 0;
   BinaryOk := GetBinaryTypeW(VmwareExe, BinaryType);
   if BinaryOk then
-    VMware64 := (BinaryType = SCS_64BIT_BINARY)
+  begin
+    if BinaryType = SCS_64BIT_BINARY then
+      VMwareBits := 64
+    else if BinaryType = SCS_32BIT_BINARY then
+      VMwareBits := 32
+    else
+      VMwareBits := 0;
+  end
   else
   begin
-    VMware64 := True;
+    VMwareBits := 0;
     Log('WARNING: GetBinaryTypeW failed for ' + VmwareExe);
   end;
-  Log('VMware install=' + VMwareInstall + ' version=' + VMwareVersion + ' x64=' + BoolText(VMware64));
+  Log('VMware install=' + VMwareInstall + ' version=' + VMwareVersion + ' bits=' + IntToStr(VMwareBits));
 end;
 
 procedure TryReadExistingRoot(const Root: Integer; const RootName: String);
@@ -139,10 +150,12 @@ begin
     AddCheckLine('VMware Workstation：已安装');
     AddCheckLine('  路径：' + VMwareInstall);
     AddCheckLine('  版本：' + VMwareVersion);
-    if VMware64 then
+    if VMwareBits = 64 then
       AddCheckLine('  架构：64 位')
+    else if VMwareBits = 32 then
+      AddCheckLine('  架构：32 位')
     else
-      AddCheckLine('  架构：不是 64 位（不受支持）');
+      AddCheckLine('  架构：未知');
     if VMwareMessagesFound then
       AddCheckLine('  语言资源目录：正常')
     else
@@ -244,16 +257,7 @@ begin
         '是否继续安装？', mbConfirmation, MB_YESNO, IDNO) <> IDYES then
         Exit;
     end;
-  end
-  else if not VMware64 then
-  begin
-    if IsSilentMode then
-      Log('ERROR: 32-bit VMware Workstation is not supported.')
-    else
-      MsgBox('检测到 32 位 VMware Workstation。本工具仅支持 64 位 VMware Workstation。', mbError, MB_OK);
-    Exit;
   end;
-
   DetectExistingInstall;
   LegacyInstallDetected := FileExists(ExpandConstant('{localappdata}\Programs\VMLH\vmlh-run.exe'));
 

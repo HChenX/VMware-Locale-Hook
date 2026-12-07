@@ -164,6 +164,13 @@ fn injection_plan(target: &str, current_directory: *const u16) -> Option<Injecti
     if !under_install_dir(&resolved, &config.install_dir) {
         return None;
     }
+    // A hook DLL can only be injected into a process of its own architecture.
+    // Workstation 25H2 ships a 32-bit UI and a 64-bit `x64\vmware-vmx.exe`, so
+    // cross-architecture children are skipped instead of failing to inject.
+    if !matches_bitness(&resolved) {
+        crate::log(&format!("inject_skip_bitness target={resolved}"));
+        return None;
+    }
     let name = file_name(&resolved).to_ascii_lowercase();
     if !name.ends_with(".exe") {
         return None;
@@ -202,6 +209,19 @@ fn resolve_target_path(target: &str, current_directory: *const u16) -> Option<St
         return None;
     }
     Some(joined.to_string_lossy().into_owned())
+}
+
+/// True when `path` is a PE image of this DLL's architecture. Unknown files are
+/// treated as compatible so the injection attempt can report the real error.
+fn matches_bitness(path: &str) -> bool {
+    let own = if cfg!(target_pointer_width = "64") {
+        64
+    } else {
+        32
+    };
+    vmlh_core::pe::read(Path::new(path))
+        .and_then(vmlh_core::pe::Bitness::pointer_width)
+        .is_none_or(|bits| bits == own)
 }
 
 fn under_install_dir(target: &str, install_dir: &str) -> bool {

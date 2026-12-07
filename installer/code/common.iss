@@ -4,7 +4,7 @@ var
   VMwareInstall: String;
   VMwareVersion: String;
   VMwareFound: Boolean;
-  VMware64: Boolean;
+  VMwareBits: Integer;
   VMwareMessagesFound: Boolean;
   ExistingVersion: String;
   ExistingScope: String;
@@ -24,6 +24,7 @@ var
 
 const
   DRIVE_FIXED = 3;
+  SCS_32BIT_BINARY = 0;
   SCS_64BIT_BINARY = 6;
   VMLH_DELETE_ACCESS = $00010000;
   VMLH_OPEN_EXISTING = 3;

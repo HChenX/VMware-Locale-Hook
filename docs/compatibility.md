@@ -33,11 +33,18 @@
 
 ## 已验证环境
 
-- VMware Workstation 26.0.1.25688693（x64）；
+- VMware Workstation 25H2（25.0.0.24995812）：`vmware.exe` 是 **32 位**，`x64\vmware-vmx.exe` 是 64 位；
+- VMware Workstation 26.0.1.25688693：`vmware.exe` 是 64 位；
 - Windows 11 26100（x64），系统代码页 GBK。
 
 在该环境下已验证：
 
+- `vmlh-run.exe`（x64）检测到 32 位 `vmware.exe` 后会转交 `vmlh-run32.exe`，日志依次出现
+  `delegating to ...\vmlh-run32.exe` 与 `hook injected into pid ...`；
+- 32 位 Hook 在 `vmware.exe` 中安装全部 34 个钩子（`hook_install_ok arch=32 profile=ui`），
+  文本桥与字体替换均生效；
+- 用 32 位测试宿主验证文件重定向：同一路径在未注入时读出日文 `削除(_R)`，注入 32 位 Hook 后读出
+  中文 `移除(_R)`，日志出现 `redirect_create_file`；
 - `--locale zh_CN` 会打开 `messages\zh_CN\vmware.vmsg`；
 - UTF-8 中文消息在 GBK 系统上正常显示；
 - 缺少 `vmui-<locale>.dll` / `vmappsdk-<locale>.dll` 不阻止启动；

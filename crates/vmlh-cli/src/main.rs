@@ -479,6 +479,24 @@ fn doctor() -> Result<()> {
                     .collect();
                 println!("installed locales: {}", locales.join(", "));
             }
+            let bitness = vmlh_launcher::vmware_bitness(&dir);
+            match bitness {
+                Some(bits) => println!("vmware arch: {bits}-bit"),
+                None => println!("vmware arch: unknown"),
+            }
+            let bits = bitness.unwrap_or_else(vmlh_launcher::own_pointer_width);
+            let runtime = vmlh_launcher::runtime_dir();
+            for (label, name) in [
+                ("runner", vmlh_launcher::runner_name(bits)),
+                ("hook dll", vmlh_launcher::hook_dll_name(bits)),
+            ] {
+                let path = runtime.join(name);
+                println!(
+                    "{label}: {} ({})",
+                    path.display(),
+                    if path.is_file() { "present" } else { "missing" }
+                );
+            }
         }
         None => println!("install dir: not found (set VMLH_INSTALL_DIR)"),
     }
@@ -488,14 +506,6 @@ fn doctor() -> Result<()> {
         "cache root: {}",
         vmlh_launcher::data_root().join("cache").display()
     );
-    let hook_dll = ["vmlh-hook.dll", "vmlh_hook.dll"]
-        .iter()
-        .map(|name| launcher_dir().join(name))
-        .find(|path| path.is_file());
-    match hook_dll {
-        Some(path) => println!("hook dll: {}", path.display()),
-        None => println!("hook dll: not found next to the CLI"),
-    }
     Ok(())
 }
 

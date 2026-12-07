@@ -254,7 +254,8 @@ unsafe fn initialize(module: HMODULE) {
         return;
     }
     log(&format!(
-        "hook_install_ok profile={} installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} dialog={dialog_hooks} controls={control_hooks} fontfallback={font_fallbacks} fontsubst={font_substitutions} resource={resource_hooks} localehook={locale_hooks} internal={internal_hooks} child={child_hook} locale={} catalog={}",
+        "hook_install_ok arch={} profile={} installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} dialog={dialog_hooks} controls={control_hooks} fontfallback={font_fallbacks} fontsubst={font_substitutions} resource={resource_hooks} localehook={locale_hooks} internal={internal_hooks} child={child_hook} locale={} catalog={}",
+        if cfg!(target_pointer_width = "64") { 64 } else { 32 },
         if ui_profile { "ui" } else { "file" },
         CONFIG
             .get()

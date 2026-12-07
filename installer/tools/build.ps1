@@ -1,5 +1,6 @@
 param(
     [string]$RuntimeDir = '',
+    [string]$RuntimeDir32 = '',
     [string]$PacksDir = '',
     [string]$Version = '',
     [string]$OutputDir = '',
@@ -31,6 +32,7 @@ $stageArgs = @{
     Version = $Version
 }
 if ($RuntimeDir) { $stageArgs.RuntimeDir = $RuntimeDir }
+if ($RuntimeDir32) { $stageArgs.RuntimeDir32 = $RuntimeDir32 }
 if ($PacksDir) { $stageArgs.PacksDir = $PacksDir }
 $manifestPath = (& (Join-Path $toolsDir 'stage-payload.ps1') @stageArgs | Select-Object -Last 1)
 if (-not $manifestPath -or -not (Test-Path $manifestPath)) { throw 'Payload staging did not produce a manifest.' }
@@ -163,6 +165,7 @@ $info = @(
     ('PayloadFiles: {0}' -f $payload.fileCount),
     ('PayloadSize: {0}' -f $payload.totalSize),
     ('RuntimeDir: {0}' -f $payload.runtimeDir),
+    ('RuntimeDir32: {0}' -f $payload.runtimeDir32),
     ('PacksDir: {0}' -f $payload.packsDir),
     ('TestMode: {0}' -f [bool]$TestMode),
     ('UpdateManifestUrl: {0}' -f $manifestUrl),

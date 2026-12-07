@@ -44,6 +44,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
+          # Workstation 25H2 is a 32-bit application, so the payload needs an
+          # x86 runtime next to the x64 one.
+          targets: x86_64-pc-windows-msvc, i686-pc-windows-msvc
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2
@@ -56,7 +59,7 @@ jobs:
           path: installer/.tools
           key: inno-setup-6.7.4-${{ runner.os }}-${{ hashFiles('installer/tools/bootstrap.ps1') }}
 
-      - name: Build runtime
+      - name: Build runtime (x64 + x86)
         shell: pwsh
         run: ./scripts/build.ps1 -Release
 

@@ -35,6 +35,9 @@ use vmlh_core::pack::{compose, Pack};
 use vmlh_core::{normalize_locale, Reference};
 
 const DEFAULT_LOCALE: &str = "zh_CN";
+/// Set on the child process when this launcher handed over to the other
+/// architecture, so a mismatch cannot bounce between the two binaries forever.
+const DELEGATED_ENV: &str = "VMLH_DELEGATED";
 const REGISTRY_KEYS: [&str; 2] = [
     "SOFTWARE\\VMware, Inc.\\VMware Workstation",
     "SOFTWARE\\WOW6432Node\\VMware, Inc.\\VMware Workstation",
@@ -136,7 +139,7 @@ pub fn run_from_args(args: Vec<OsString>) -> Result<i32> {
             other => options.vmware_args.push(other.to_string()),
         }
     }
-    launch(options)
+    launch(options, &args)
 }
 
 pub fn usage() -> String {
@@ -192,7 +195,7 @@ pub fn product_version() -> String {
     "unknown".to_string()
 }
 
-fn launch(options: LaunchOptions) -> Result<i32> {
+fn launch(options: LaunchOptions, raw_args: &[OsString]) -> Result<i32> {
     let config = load_config();
     let install_dir = options
         .install_dir
@@ -203,6 +206,13 @@ fn launch(options: LaunchOptions) -> Result<i32> {
     let vmware = install_dir.join("vmware.exe");
     if !vmware.is_file() {
         bail!("{} does not exist", vmware.display());
+    }
+
+    // A process can only inject a DLL of its own architecture. Workstation 25H2
+    // ships a 32-bit vmware.exe, so a 64-bit launcher hands over to the 32-bit
+    // one (and vice versa) before doing any work.
+    if let Some(runner) = delegated_runner(&vmware)? {
+        return delegate(&runner, raw_args);
     }
 
     let locale = resolve_locale(&options, &config)?;
@@ -346,13 +356,96 @@ fn prepare_catalog(
     })
 }
 
+/// Pointer width of this binary.
+pub const fn own_pointer_width() -> u32 {
+    if cfg!(target_pointer_width = "64") {
+        64
+    } else {
+        32
+    }
+}
+
+/// Architecture of the installed `vmware.exe`.
+pub fn vmware_bitness(install_dir: &Path) -> Option<u32> {
+    vmlh_core::pe::read(&install_dir.join("vmware.exe"))
+        .and_then(vmlh_core::pe::Bitness::pointer_width)
+}
+
+/// Hook DLL that matches `bits` in an installed layout.
+pub fn hook_dll_name(bits: u32) -> &'static str {
+    if bits == 32 {
+        "vmlh-hook32.dll"
+    } else {
+        "vmlh-hook.dll"
+    }
+}
+
+/// Launcher binary that matches `bits`.
+pub fn runner_name(bits: u32) -> &'static str {
+    if bits == 32 {
+        "vmlh-run32.exe"
+    } else {
+        "vmlh-run.exe"
+    }
+}
+
+/// The launcher to hand over to when VMware was built for the other
+/// architecture. Returns `None` when this binary already matches.
+fn delegated_runner(vmware: &Path) -> Result<Option<PathBuf>> {
+    if std::env::var_os(DELEGATED_ENV).is_some() {
+        return Ok(None);
+    }
+    let Some(target_bits) =
+        vmlh_core::pe::read(vmware).and_then(vmlh_core::pe::Bitness::pointer_width)
+    else {
+        // Unknown executable format: let the normal path try and log the failure.
+        return Ok(None);
+    };
+    if target_bits == own_pointer_width() {
+        return Ok(None);
+    }
+    let runner = runtime_dir().join(runner_name(target_bits));
+    // A developer build is called `vmlh-run.exe` in every target directory, so a
+    // name match here means "this binary", not a sibling of the other bitness.
+    if runner == runtime_dir().join(runner_name(own_pointer_width())) || !runner.is_file() {
+        bail!(
+            "VMware Workstation is {target_bits}-bit but {} is missing; install the matching runtime or reinstall VMware Locale Hook",
+            runner.display()
+        );
+    }
+    Ok(Some(runner))
+}
+
+fn delegate(program: &Path, raw_args: &[OsString]) -> Result<i32> {
+    log_event(&format!("delegating to {}", program.display()));
+    let status = std::process::Command::new(program)
+        .args(raw_args)
+        .env(DELEGATED_ENV, "1")
+        .status()
+        .with_context(|| format!("cannot start {}", program.display()))?;
+    Ok(status.code().unwrap_or(1))
+}
+
 fn find_hook_dll() -> Result<PathBuf> {
     let directory = runtime_dir();
-    ["vmlh-hook.dll", "vmlh_hook.dll"]
+    // Installed layouts rename the 32-bit build; the raw cargo output is kept as
+    // a fallback so a developer build can be run straight from its target dir.
+    let names: &[&str] = if own_pointer_width() == 32 {
+        &["vmlh-hook32.dll", "vmlh_hook32.dll", "vmlh_hook.dll"]
+    } else {
+        &["vmlh-hook.dll", "vmlh_hook.dll"]
+    };
+    names
         .iter()
         .map(|name| directory.join(name))
         .find(|path| path.is_file())
-        .with_context(|| format!("hook DLL not found in {}", directory.display()))
+        .with_context(|| {
+            format!(
+                "{} hook DLL not found in {}",
+                own_pointer_width(),
+                directory.display()
+            )
+        })
 }
 
 fn write_sidecars(hook_dll: &Path, prepared: &PreparedCatalog, install_dir: &Path) -> Result<()> {

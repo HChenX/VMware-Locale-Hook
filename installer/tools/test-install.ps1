@@ -152,7 +152,9 @@ try {
     $env:VMLH_DATA_DIR = Join-Path $testRoot 'data-runtime'
     $doctor = & (Join-Path $appDir 'vmlh.exe') doctor 2>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 0) 'vmlh doctor exits 0'
-    Assert-True ($doctor -match 'hook dll:') 'vmlh doctor reports hook dll'
+    Assert-True ($doctor -match 'runner:') 'vmlh doctor reports the matching runner'
+    Assert-True (Test-Path (Join-Path $appDir 'vmlh-run32.exe')) '32-bit launcher installed'
+    Assert-True (Test-Path (Join-Path $appDir 'vmlh-hook32.dll')) '32-bit hook DLL installed'
     $packs = & (Join-Path $appDir 'vmlh.exe') packs list --dir (Join-Path $appDir 'packs') 2>&1 | Out-String
     Assert-True ($packs -match 'zh_CN') 'installed packs include zh_CN'
     Assert-True ($packs -match 'zh_TW') 'installed packs include zh_TW'

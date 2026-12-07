@@ -2,7 +2,8 @@
 # End users should use the VMLH-Setup installer built by installer/tools/build.ps1.
 param(
     [string]$Source = '',
-    [string]$Destination = (Join-Path $env:LOCALAPPDATA 'Programs\VMLH')
+    [string]$Source32 = '',
+    [string]$Destination = (Join-Path $env:LOCALAPPDATA 'Programs/VMLH')
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -34,6 +35,24 @@ foreach ($name in @('vmlh.exe', 'vmlh-run.exe')) {
 $hook = Get-ChildItem $Source -Filter 'vmlh*hook.dll' | Select-Object -First 1
 if (-not $hook) { throw 'hook DLL not found in build output' }
 Copy-Item $hook.FullName (Join-Path $Destination 'vmlh-hook.dll') -Force
+
+# Workstation 25H2 is a 32-bit application and needs the matching runtime.
+if (-not $Source32) {
+    foreach ($candidate in @('target/i686-pc-windows-gnu/release', 'target/i686-pc-windows-gnu/debug', 'target/i686-pc-windows-msvc/release', 'target/i686-pc-windows-msvc/debug')) {
+        $resolved = Resolve-Source $candidate
+        if ($resolved) { $Source32 = $resolved; break }
+    }
+} else {
+    $Source32 = (Resolve-Path $Source32).Path
+}
+if ($Source32) {
+    Copy-Item (Join-Path $Source32 'vmlh-run.exe') (Join-Path $Destination 'vmlh-run32.exe') -Force
+    $hook32 = Get-ChildItem $Source32 -Filter 'vmlh*hook.dll' | Select-Object -First 1
+    if (-not $hook32) { throw ('32-bit hook DLL not found in ' + $Source32) }
+    Copy-Item $hook32.FullName (Join-Path $Destination 'vmlh-hook32.dll') -Force
+} else {
+    Write-Host 'WARNING: no 32-bit build found; 32-bit VMware Workstation will not be localized.'
+}
 $packs = Join-Path $root 'packs'
 if (Test-Path $packs) {
     $destinationPacks = Join-Path $Destination 'packs'

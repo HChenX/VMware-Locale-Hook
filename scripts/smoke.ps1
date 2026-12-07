@@ -41,12 +41,25 @@ function Resolve-Binary([string]$name) {
     throw ('missing ' + $name + '; run ./scripts/build-gnu.ps1 first')
 }
 
+# Prefer a staged payload: it mirrors the installed layout (x64 entry point plus
+# the 32-bit sibling), so delegation and 32-bit injection are exercised too.
+$staged = $null
+$stageScript = Join-Path $root 'installer/tools/stage-payload.ps1'
+if (Test-Path $stageScript) {
+    try {
+        & $stageScript -OutDir (Join-Path $root 'build/payload') -ManifestPath (Join-Path $root 'build/payload-manifest.json') | Out-Null
+        if (Test-Path (Join-Path $root 'build/payload/vmlh-run.exe')) { $staged = Join-Path $root 'build/payload' }
+    } catch {
+        Write-Host ('WARNING: payload staging failed; falling back to the build output: ' + $_.Exception.Message)
+    }
+}
+
 $install = Resolve-InstallDir
 $messages = Join-Path $install 'messages'
-$vmlh = Resolve-Binary 'vmlh.exe'
-$runner = Resolve-Binary 'vmlh-run.exe'
+$vmlh = if ($staged) { Join-Path $staged 'vmlh.exe' } else { Resolve-Binary 'vmlh.exe' }
+$runner = if ($staged) { Join-Path $staged 'vmlh-run.exe' } else { Resolve-Binary 'vmlh-run.exe' }
 $reference = Join-Path $root 'reference.json'
-$packPath = if ($Pack) { (Resolve-Path $Pack).Path } else { (Resolve-Path (Join-Path $root ('packs\' + $Locale))).Path }
+$packPath = if ($Pack) { (Resolve-Path $Pack).Path } elseif ($staged) { Join-Path $staged ('packs/' + $Locale) } else { (Resolve-Path (Join-Path $root ('packs/' + $Locale))).Path }
 
 $before = Get-ChildItem $messages -Recurse -File | Get-FileHash -Algorithm SHA256 | Sort-Object Path | ConvertTo-Json -Compress
 if (-not (Test-Path $reference)) {

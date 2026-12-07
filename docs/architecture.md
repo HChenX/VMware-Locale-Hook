@@ -23,8 +23,8 @@ vmware.exe ──► CreateFileW(.../messages/<tag>/vmware.vmsg)│
 |---|---|---|
 | `vmlh-core` | 库 | vmsg 编解码、PE 标记提取、语言包加载/合并/校验、路径规划。与平台无关，可单元测试 |
 | `vmlh-cli` | `vmlh.exe` | 命令行工具链 |
-| `vmlh-launcher` | `vmlh-run.exe` | 定位 VMware、合并语言包、启动并注入 Hook |
-| `vmlh-hook` | `vmlh-hook.dll` | 注入到 VMware 进程的 Hook（cdylib） |
+| `vmlh-launcher` | `vmlh-run.exe`（x64）`vmlh-run32.exe`（x86） | 定位 VMware、判断架构、合并语言包、启动并注入 Hook |
+| `vmlh-hook` | `vmlh-hook.dll`（x64）`vmlh-hook32.dll`（x86） | 注入到 VMware 进程的 Hook（cdylib） |
 | `vmlh-hook-harness` | `vmlh-hook-harness.exe` | 不启动 VMware 的重定向测试宿主 |
 
 ## vmlh-hook 模块
@@ -59,6 +59,18 @@ vmware.exe ──► CreateFileW(.../messages/<tag>/vmware.vmsg)│
   其次读这两个文件。
 - 注入失败不会终止 VMware；启动器记录日志后让 VMware 以原版英文运行。
 
+## 架构选择
+
+VMware Workstation 25H2 的 `vmware.exe` 是 **32 位**程序，17.x/26.x 是 64 位；`x64\vmware-vmx.exe`
+无论哪种安装都是 64 位。进程只能注入同架构的 DLL，因此：
+
+- `vmlh_core::pe` 读取 `vmware.exe` 的 COFF `Machine` 字段判断架构；
+- 启动器架构与 VMware 不一致时，把原始参数交给同目录的另一个启动器（`vmlh-run32.exe` /
+  `vmlh-run.exe`），等待其退出并返回同样的退出码；环境变量 `VMLH_DELEGATED=1` 阻止来回切换；
+- Hook DLL 按架构命名（`vmlh-hook.dll` / `vmlh-hook32.dll`），启动器只加载与自身架构匹配的那个；
+- 注入子进程前同样检查目标 PE 架构，跨架构目标（例如 32 位 VMware 启动的 `x64\vmware-vmx.exe`）
+  直接跳过并记录 `inject_skip_bitness`。
+
 ## 重定向规则（`vmlh_core::paths`）
 
 - 后缀匹配 `\messages\<locale>\<file>`，不依赖安装根目录；兼容长路径前缀与 `x64` 子目录进程。
@@ -89,6 +101,8 @@ vmware.exe ──► CreateFileW(.../messages/<tag>/vmware.vmsg)│
 | 场景 | 行为 |
 |---|---|
 | 缺少 ABI、配置或 catalog | Hook 立即 no-op，VMware 以原版运行 |
+| VMware 是 32 位但缺少 32 位运行时 | 启动器报错并提示重新安装，不注入 |
+| 子进程架构与 Hook 不同 | 跳过注入并记录日志，父进程不受影响 |
 | 注入失败 | VMware 继续启动，启动器记录原因 |
 | 部分 Hook 安装失败 | 已安装的生效，其余走原函数，不崩溃 |
 | 未知版本/布局 | 后缀不匹配，原版运行 |

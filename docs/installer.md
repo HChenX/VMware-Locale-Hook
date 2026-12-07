@@ -45,12 +45,16 @@
 
 - Windows 10/11 x64；
 - PowerShell 5.1 或 PowerShell 7；
-- 已生成发布运行时 target/x86_64-pc-windows-gnu/release 或 target/release，包含 vmlh.exe、vmlh-run.exe、vmlh_hook.dll；
+- 已生成发布运行时：
+  - x64：`target/x86_64-pc-windows-gnu/release` 或 `target/release`，包含 `vmlh.exe`、`vmlh-run.exe`、`vmlh_hook.dll`；
+  - x86：`target/i686-pc-windows-gnu/release` 或 `target/i686-pc-windows-msvc/release`，包含 `vmlh-run.exe`、`vmlh_hook.dll`；
 - 语言包位于仓库 packs/。
+
+两个架构都必须存在：VMware Workstation 25H2 的 `vmware.exe` 是 32 位，只用 64 位运行时无法本地化它。
 
 推荐构建命令：
 
-    ./scripts/build-gnu.ps1 -Release
+    ./scripts/build-gnu.ps1 -MingwRoot <x64-bin> -MingwRoot32 <x86-bin> -Release
     ./installer/tools/build.ps1
 
 首次构建时 build.ps1 会调用 bootstrap.ps1：
@@ -65,7 +69,8 @@
 
 | 参数 | 说明 |
 |---|---|
-| -RuntimeDir | 发布运行时目录；省略时自动查找 release/debug 目录 |
+| -RuntimeDir | x64 发布运行时目录；省略时自动查找 release/debug 目录 |
+| -RuntimeDir32 | x86 发布运行时目录；省略时自动查找 i686 的 release/debug 目录 |
 | -PacksDir | 语言包根目录，默认仓库 packs/ |
 | -Version | 安装器版本；默认 installer/version.txt，必须是 major.minor.patch |
 | -OutputDir | 输出目录，默认 dist/ |
@@ -88,15 +93,16 @@ installer/version.txt 是安装器版本来源。发布时同时提升运行时�
 
 stage-payload.ps1 只复制运行时需要的文件：
 
-- vmlh.exe、vmlh-run.exe；
-- vmlh*hook.dll，复制并重命名为 vmlh-hook.dll；
+- vmlh.exe、vmlh-run.exe（x64）；
+- vmlh*hook.dll（x64），复制并重命名为 vmlh-hook.dll；
+- 32 位运行时的 vmlh-run.exe 与 vmlh*hook.dll，复制并重命名为 vmlh-run32.exe 与 vmlh-hook32.dll；
 - 每个语言包的 pack.json、glossary.json、text-map.json、strings/**/*.jsonl，以及可选的根目录 vmware.vmsg。
 
 不复制：resources/、__pycache__/、*.pyc、audit-exceptions.json、text-map-overrides.json、text-map.report.json、official-overrides.jsonl、vmlh-hook.json、reference.json 和 vmlh-hook-harness.exe。
 
 暂存脚本会：
 
-- 校验 vmlh.exe、vmlh-run.exe、vmlh-hook.dll 为 AMD64 PE；
+- 校验 vmlh.exe、vmlh-run.exe、vmlh-hook.dll 为 AMD64 PE，vmlh-run32.exe、vmlh-hook32.dll 为 i386 PE；
 - 校验每个 pack.json 的 locale 与目录名一致，且 resources 字段为空；
 - 要求 zh_CN 语言包存在；
 - 生成 installer/obj/payload-manifest.json，包含文件 SHA-256、大小和 PayloadId，供测试与构建使用。
@@ -105,8 +111,10 @@ stage-payload.ps1 只复制运行时需要的文件：
 
     <InstallDir>\
       vmlh.exe
-      vmlh-run.exe
-      vmlh-hook.dll
+      vmlh-run.exe            (x64)
+      vmlh-hook.dll           (x64)
+      vmlh-run32.exe          (x86)
+      vmlh-hook32.dll         (x86)
       vmlh.ico
       packs\zh_CN\...
       packs\zh_TW\...
@@ -165,7 +173,7 @@ stage-payload.ps1 只复制运行时需要的文件：
 | Windows 10+ x64 | 不满足则阻止 |
 | ARM64 主机 | 阻止；VMware Workstation 不支持 ARM64 宿主 |
 | VMware 已安装 | 交互式询问是否继续；静默模式失败，除非 /SKIPVMCHECK |
-| VMware 64 位 | 阻止；仅支持 64 位 VMware |
+| VMware 架构 | 32 位与 64 位都支持；安装包同时携带两种架构的运行时 |
 | VMware 版本 17–26 | 范围外仅警告，允许继续 |
 | messages 目录 | 缺失仅警告 |
 | 现有安装版本 | 升级/修复；较新版本默认拒绝降级 |

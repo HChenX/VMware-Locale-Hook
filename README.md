@@ -6,6 +6,9 @@ VMware 的数字签名与自动升级。
 
 仓库内置简体中文（`zh_CN`）与繁体中文（`zh_TW`）语言包。语言包是纯数据，新增语言不需要改代码。
 
+支持 32 位与 64 位 VMware Workstation：VMware Workstation 25H2 的 `vmware.exe` 是 32 位程序，
+启动器会读取它的 PE 头并自动切换到匹配架构的运行时（安装包同时提供两种架构）。
+
 ## 特性
 
 - **只改读取路径**：Hook `CreateFileW` / `GetFileAttributesW` / `LoadLibraryExW`，把
@@ -22,6 +25,8 @@ VMware 的数字签名与自动升级。
   同源多译、长度与未翻译文本。两个语言包当前均为 0 error / 0 warning（`zh_TW` 仍为 OpenCC 派生，
   未逐条人工审校）。
 - **稳健降级**：语言包缺词条时显示英文；注入失败时照常启动原版 VMware 并记录原因。
+- **架构自适应**：读取 `vmware.exe` 的 PE 头，32 位 VMware 用 `vmlh-run32.exe` + `vmlh-hook32.dll`，
+  64 位 VMware 用 `vmlh-run.exe` + `vmlh-hook.dll`，同一个快捷方式即可。
 - **无感启动**：安装后双击快捷方式即可，没有控制台窗口，也不需要手动传参数。
 - **标准安装器**：独立 Inno Setup 安装程序，支持安装/升级/卸载、自选路径、快捷方式、环境校验和
   可选在线更新。
@@ -29,10 +34,12 @@ VMware 的数字签名与自动升级。
 ## 工作原理
 
 1. 启动器从注册表（或 `--install-dir` / `VMLH_INSTALL_DIR`）定位 VMware 安装目录；
-2. 合并语言包，写入 `%LOCALAPPDATA%\VMwareLocaleHook\cache\<版本>\<locale>-<sha16>.vmsg`；
-3. 用 `ShellExecuteEx` 以 `vmware.exe --locale <tag>` 正常启动 VMware；
-4. 通过 `CreateRemoteThread(LoadLibraryW)` 立即注入 `vmlh-hook.dll`，赶在 VMware 读取语言目录之前生效；
-5. Hook 把 `messages\<locale>\*.vmsg` 的读取改写到第 2 步的缓存文件，并在 VMware 创建 UI 子进程时
+2. 读取 `vmware.exe` 的 PE 头判断架构；与当前启动器不一致时，交给同目录下匹配架构的启动器
+   （`vmlh-run32.exe` / `vmlh-run.exe`）继续，并把参数与退出码原样传递；
+3. 合并语言包，写入 `%LOCALAPPDATA%\VMwareLocaleHook\cache\<版本>\<locale>-<sha16>.vmsg`；
+4. 用 `ShellExecuteEx` 以 `vmware.exe --locale <tag>` 正常启动 VMware；
+5. 通过 `CreateRemoteThread(LoadLibraryW)` 立即注入同架构的 Hook DLL，赶在 VMware 读取语言目录之前生效；
+6. Hook 把 `messages\<locale>\*.vmsg` 的读取改写到第 3 步的缓存文件，并在 VMware 创建同架构 UI 子进程时
    注入同一 Hook、补充 `--locale`。
 
 启动器不等待 VMware 退出，注入失败也不会终止 VMware。
@@ -47,7 +54,7 @@ Hook 的配置写在 DLL 同目录的 `vmlh-hook.json`（同时写一份到用�
 
 最终用户运行发布包中的 `VMLH-Setup-<版本>.exe`：
 
-- 自动检查 Windows x64、VMware Workstation、现有安装、目标路径和磁盘空间；
+- 自动检查 Windows x64、VMware Workstation（32 位或 64 位）、现有安装、目标路径和磁盘空间；
 - 可选择安装目录；默认仅当前用户，也可选择所有用户；
 - 默认创建桌面和开始菜单快捷方式；
 - 通过“设置 → 应用 → VMware Locale Hook”或开始菜单卸载；
@@ -92,24 +99,30 @@ vmlh-run.exe -- <vmware 参数>      # 透传 VMware 参数，例如虚拟机配
 - MSVC（Visual Studio Build Tools 的 C++ 工作负载）；
 - MinGW-w64（例如 WinLibs 解压后的 `bin` 目录）。
 
+运行时需要同时构建 x64 与 x86 两个架构（安装包会一并携带）。
+
 使用 MSVC：
 
 ```powershell
-./scripts/bootstrap.ps1      # 安装 Rust 与 VS Build Tools（已装则跳过，-SkipVisualStudio 可跳过后者）
-./scripts/build.ps1          # 产物在 target/release
+./scripts/bootstrap.ps1                          # 安装 Rust 与 VS Build Tools（已装则跳过）
+rustup target add i686-pc-windows-msvc           # 32 位运行时需要的目标
+./scripts/build.ps1                              # 产物在 target/release 与 target/i686-pc-windows-msvc/release
 ```
 
-使用 MinGW（未安装 Visual Studio 的机器推荐）：
+使用 MinGW（未安装 Visual Studio 的机器推荐）：需要 x86_64 与 i686 两套 MinGW-w64。
 
 ```powershell
-./scripts/build-gnu.ps1 -MingwRoot <mingw-bin>            # 产物在 target/x86_64-pc-windows-gnu/debug
-./scripts/build-gnu.ps1 -MingwRoot <mingw-bin> -Release   # 产物在 target/x86_64-pc-windows-gnu/release
+./scripts/build-gnu.ps1 -MingwRoot <x64-bin> -MingwRoot32 <x86-bin>            # debug 产物
+./scripts/build-gnu.ps1 -MingwRoot <x64-bin> -MingwRoot32 <x86-bin> -Release   # release 产物
 ```
+
+产物位于 `target/x86_64-pc-windows-gnu/<profile>` 与 `target/i686-pc-windows-gnu/<profile>`。
+缺少 32 位工具链时脚本会告警并只构建 64 位运行时，但打包安装包会失败，因为安装包必须包含两种架构。
 
 构建安装包：
 
 ```powershell
-./scripts/build-gnu.ps1 -Release
+./scripts/build-gnu.ps1 -MingwRoot <x64-bin> -MingwRoot32 <x86-bin> -Release
 ./installer/tools/build.ps1        # 输出 dist/VMLH-Setup-<版本>.exe
 ```
 
@@ -200,11 +213,23 @@ installer/           独立 Inno Setup 安装程序（不在 Cargo workspace 中
 docs/                架构、兼容性、Hook 点位、安装程序与翻译文档
 ```
 
+## 运行时文件
+
+| 文件 | 架构 | 用途 |
+|---|---|---|
+| `vmlh.exe` | x64 | 命令行工具 |
+| `vmlh-run.exe` | x64 | 启动器入口；VMware 是 32 位时转交 `vmlh-run32.exe` |
+| `vmlh-hook.dll` | x64 | 注入 64 位 VMware 进程 |
+| `vmlh-run32.exe` | x86 | 32 位 VMware 的启动器 |
+| `vmlh-hook32.dll` | x86 | 注入 32 位 `vmware.exe` 及其 32 位子进程 |
+
 ## 已知限制
 
-- 只支持 64 位 Windows 与 64 位 VMware Workstation。
+- 只支持 64 位 Windows；VMware Workstation 本身可以是 32 位或 64 位。
 - 语言在 VMware 启动时加载，切换语言需要重启 VMware。
 - 完全硬编码且未命中映射表的文本仍会保留英文。
+- 32 位 VMware 的 64 位助手进程（例如 `x64\vmware-vmx.exe`）无法被 32 位 Hook 注入，
+  它们写入 `vmware.log` 的消息保持英文；界面本地化不受影响。
 - 主窗口的 XUI 自定义标签条由 VMware 自绘，个别窄标签仍可能被 XUI 自身省略；本工具不修改
   VMware 自绘控件的内部布局。
 - 运行目录需位于正常用户完整性标签且当前用户可写的位置，否则 VMware 自身可能无法初始化日志。

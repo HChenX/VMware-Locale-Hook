@@ -1,5 +1,6 @@
 param(
     [string]$RuntimeDir = '',
+    [string]$RuntimeDir32 = '',
     [string]$PacksDir = '',
     [string]$OutDir = '',
     [string]$Version = '',
@@ -41,10 +42,10 @@ function Get-PeMachine([string]$Path) {
     }
 }
 
-function Assert-Am64([string]$Path) {
-    $machine = Get-PeMachine $Path
-    if ($machine -ne 0x8664) {
-        throw ("$Path is not x64 (PE machine 0x{0:X4}); the runtime only supports 64-bit Windows/VMware." -f $machine)
+function Assert-Arch([string]$Path, [int]$Machine, [string]$Expected) {
+    $actual = Get-PeMachine $Path
+    if ($actual -ne $Machine) {
+        throw ("$Path is not {2} (PE machine 0x{0:X4}, expected 0x{1:X4})." -f $actual, $Machine, $Expected)
     }
 }
 
@@ -87,6 +88,30 @@ foreach ($name in @('vmlh.exe', 'vmlh-run.exe')) {
     if (-not (Test-Path (Join-Path $RuntimeDir $name))) { throw "$name not found in $RuntimeDir" }
 }
 $hook = Find-HookDll $RuntimeDir
+
+# VMware Workstation 25H2 is a 32-bit application, so the payload must carry a
+# matching 32-bit launcher and hook DLL.
+$runtimeCandidates32 = @(
+    'target/i686-pc-windows-msvc/release',
+    'target/i686-pc-windows-msvc/debug',
+    'target/i686-pc-windows-gnu/release',
+    'target/i686-pc-windows-gnu/debug'
+)
+if (-not $RuntimeDir32) {
+    foreach ($candidate in $runtimeCandidates32) {
+        $full = Join-Path $repoRoot $candidate
+        if ((Test-Path (Join-Path $full 'vmlh-run.exe')) -and (Test-Path (Join-Path $full 'vmlh_hook.dll'))) {
+            $RuntimeDir32 = $full
+            break
+        }
+    }
+}
+if (-not $RuntimeDir32) {
+    throw 'No 32-bit runtime build found. Run scripts/build-gnu.ps1 (which builds both architectures) or pass -RuntimeDir32.'
+}
+$RuntimeDir32 = (Resolve-Path $RuntimeDir32).Path
+if (-not (Test-Path (Join-Path $RuntimeDir32 'vmlh-run.exe'))) { throw "vmlh-run.exe not found in $RuntimeDir32" }
+$hook32 = Find-HookDll $RuntimeDir32
 if ($RuntimeDir -like '*\debug') {
     Write-Host 'WARNING: staging a debug runtime; release builds should use target\x86_64-pc-windows-gnu\release.'
 }
@@ -98,9 +123,13 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Copy-PayloadFile (Join-Path $RuntimeDir 'vmlh.exe') 'vmlh.exe'
 Copy-PayloadFile (Join-Path $RuntimeDir 'vmlh-run.exe') 'vmlh-run.exe'
 Copy-PayloadFile $hook 'vmlh-hook.dll'
-Assert-Am64 (Join-Path $OutDir 'vmlh.exe')
-Assert-Am64 (Join-Path $OutDir 'vmlh-run.exe')
-Assert-Am64 (Join-Path $OutDir 'vmlh-hook.dll')
+Copy-PayloadFile (Join-Path $RuntimeDir32 'vmlh-run.exe') 'vmlh-run32.exe'
+Copy-PayloadFile $hook32 'vmlh-hook32.dll'
+Assert-Arch (Join-Path $OutDir 'vmlh.exe') 0x8664 'x64'
+Assert-Arch (Join-Path $OutDir 'vmlh-run.exe') 0x8664 'x64'
+Assert-Arch (Join-Path $OutDir 'vmlh-hook.dll') 0x8664 'x64'
+Assert-Arch (Join-Path $OutDir 'vmlh-run32.exe') 0x014c 'x86'
+Assert-Arch (Join-Path $OutDir 'vmlh-hook32.dll') 0x014c 'x86'
 
 $packDirs = @(Get-ChildItem $PacksDir -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'pack.json') } | Sort-Object Name)
 if ($packDirs.Count -eq 0) { throw "No language packs found in $PacksDir" }
@@ -202,6 +231,7 @@ $manifestObject = [pscustomobject]@{
     totalSize = [int64]$totalSize
     fileCount = $files.Count
     runtimeDir = $RuntimeDir
+    runtimeDir32 = $RuntimeDir32
     packsDir = $PacksDir
     stagedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     packs = $packSummaries
