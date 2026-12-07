@@ -1,0 +1,97 @@
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["**"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      update_base_url:
+        description: "Optional HTTPS base URL for update.txt (leave empty for no online update)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read installer version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content installer/version.txt -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid installer/version.txt: $version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Cache Inno Setup compiler
+        uses: actions/cache@v4
+        with:
+          path: installer/.tools
+          key: inno-setup-6.7.4-${{ runner.os }}
+
+      - name: Build runtime
+        shell: pwsh
+        run: ./scripts/build.ps1 -Release
+
+      - name: Test core
+        shell: pwsh
+        run: cargo test -p vmlh-core
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $builderArgs = @()
+          $updateBase = "${{ inputs.update_base_url }}"
+          if ($updateBase -ne "") {
+            $builderArgs += @('-UpdateBaseUrl', $updateBase)
+          }
+          ./installer/tools/build.ps1 @builderArgs
+
+      - name: Check installer decoupling
+        shell: pwsh
+        run: ./installer/tools/check-decoupling.ps1
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: VMLH-Setup-${{ steps.version.outputs.version }}
+          path: |
+            dist/VMLH-Setup-*.exe
+            dist/update.txt
+            dist/SHA256SUMS.txt
+            dist/build-info.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Write artifact summary
+        shell: pwsh
+        run: |
+          Write-Host "Version: ${{ steps.version.outputs.version }}"
+          Get-Content dist/SHA256SUMS.txt | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append

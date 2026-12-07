@@ -20,6 +20,7 @@ VMware 的数字签名与升级。
   0 error / 0 warning。
 - 任意语言：语言包与代码分离，支持叠加、优先级和回退。
 - 无感启动：安装后双击桌面快捷方式即可，不带控制台窗口，也无需手动传参数。
+- 标准安装器：独立 Inno Setup 安装程序支持安装/升级/卸载、自选路径、快捷方式、VMware/路径校验和可选在线更新。
 - 自动定位：从注册表读取 VMware 安装路径与版本，不依赖固定安装目录。
 - 稳健降级：语言包词条缺失时显示英文，Hook 注入失败时正常启动原版 VMware。
 - 可校验：提供参考文本提取、占位符语义校验、覆盖率报告和语言包构建命令。
@@ -54,6 +55,7 @@ packs/
   zh_TW            繁体中文语言包
 scripts/           构建、安装、冒烟测试、资源本地化与翻译辅助脚本
 docs/              架构、兼容性与翻译说明
+installer/         独立 Inno Setup 安装程序（不加入 Cargo workspace）
 ```
 
 `text-map.json` 是旧版界面文本桥使用的“英文原文 -> 中文”映射；运行时按源文本匹配，
@@ -83,15 +85,39 @@ docs/              架构、兼容性与翻译说明
 
 发布构建产物位于 `target/x86_64-pc-windows-gnu/release`（或 MSVC 的 `target/release`）。
 
+## 持续集成
+
+仓库包含 GitHub Actions 工作流 `.github/workflows/build.yml`，在 push、pull request 和手动触发时执行：
+
+- 使用 MSVC stable 构建 release 运行时；
+- 运行 `cargo test -p vmlh-core`；
+- 自动缓存/下载 Inno Setup 6.7.4，构建 `dist/VMLH-Setup-<version>.exe`；
+- 运行安装器解耦检查；
+- 把安装包、`SHA256SUMS.txt` 和 `build-info.txt` 上传为 Actions artifact。
+
+在 GitHub Actions 对应运行页面下载 artifact。手动触发时可以填写 `update_base_url` 以生成在线更新清单；普通 push 不生成 `update.txt`。
+
 ## 安装与使用
 
+最终用户运行发布包中的 `VMLH-Setup-<版本>.exe`，按向导操作即可：
+
+- 自动检查 Windows x64、VMware Workstation、现有安装、目标路径和磁盘空间；
+- 可选择安装目录；默认仅当前用户，也可选择所有用户；
+- 默认创建桌面和开始菜单快捷方式；
+- 通过“设置 → 应用 → VMware Locale Hook”或开始菜单卸载；
+- 卸载默认保留 `%LOCALAPPDATA%\VMwareLocaleHook` 中的配置、缓存和用户语言包。
+
+开发者从源码构建安装包：
+
 ```powershell
-./scripts/install-runtime.ps1
+./scripts/build-gnu.ps1 -Release
+./installer/tools/build.ps1
 ```
 
-脚本会把可执行文件、Hook DLL 与语言包安装到当前用户的
-`%LOCALAPPDATA%\Programs\VMLH`，并创建桌面快捷方式 **VMware Workstation**。
-之后双击快捷方式即可，不需要命令行参数。
+输出为 `dist/VMLH-Setup-<版本>.exe`。首次构建会自动下载并缓存 Inno Setup 6.7.4 到
+`installer/.tools/`；静默参数、更新源、测试和发布流程见 [docs/installer.md](docs/installer.md)。
+
+旧脚本 `scripts/install-runtime.ps1` 保留给开发者从构建目录快速安装，不作为最终用户安装方式。
 
 也可以手动启动：
 

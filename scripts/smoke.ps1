@@ -21,6 +21,15 @@ function Resolve-InstallDir {
 }
 
 function Resolve-Binary([string]$name) {
+    foreach ($key in @('HKCU:\Software\VMwareLocaleHook', 'HKLM:\Software\VMwareLocaleHook')) {
+        try {
+            $installed = (Get-ItemProperty -Path $key -ErrorAction Stop).InstallDir
+            if ($installed) {
+                $candidate = Join-Path $installed $name
+                if (Test-Path $candidate) { return $candidate }
+            }
+        } catch { }
+    }
     $installed = Join-Path $env:LOCALAPPDATA 'Programs\VMLH'
     $candidate = Join-Path $installed $name
     if (Test-Path $candidate) { return $candidate }

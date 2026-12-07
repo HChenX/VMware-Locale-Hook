@@ -1,3 +1,5 @@
+# Developer-only quick install from a build directory.
+# End users should use the VMLH-Setup installer built by installer/tools/build.ps1.
 param(
     [string]$Source = '',
     [string]$Destination = (Join-Path $env:LOCALAPPDATA 'Programs\VMLH')

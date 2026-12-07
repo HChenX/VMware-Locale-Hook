@@ -2,6 +2,9 @@
 /target/
 /build/
 /dist/
+/installer/.tools/
+/installer/obj/
+/installer/generated/
 
 # Local runtime data
 /.vmlh/
@@ -9,6 +12,9 @@
 /hook.json
 /vmlh-hook.json
 /launcher-trace.txt
+
+# Generated pack build reports
+/packs/*/text-map.report.json
 
 # Logs and caches
 *.log
