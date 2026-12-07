@@ -25,11 +25,13 @@ mod font_fallback;
 mod font_substitute;
 mod font_util;
 mod gdi_text;
+mod internal_hooks;
 mod layout;
 mod locale_hook;
 mod menu;
 mod resource;
 mod text_bridge;
+mod window_registry;
 
 type CreateFileWFn = unsafe extern "system" fn(
     *const u16,
@@ -233,6 +235,11 @@ unsafe fn initialize(module: HMODULE) {
         locale_hooks = locale_hook::install();
         text_hooks += menu::install();
     }
+    let internal_hooks = if ui_profile {
+        internal_hooks::install()
+    } else {
+        0
+    };
     let child_hook = child::install(&hook_path) as usize;
     installed += text_hooks
         + bridge_hooks
@@ -242,6 +249,7 @@ unsafe fn initialize(module: HMODULE) {
         + font_substitutions
         + resource_hooks
         + locale_hooks
+        + internal_hooks
         + child_hook;
     if installed == 0 {
         log("hook_install_failed: no API could be hooked");
@@ -252,7 +260,7 @@ unsafe fn initialize(module: HMODULE) {
         return;
     }
     log(&format!(
-        "hook_install_ok profile={} installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} dialog={dialog_hooks} controls={control_hooks} fontfallback={font_fallbacks} fontsubst={font_substitutions} resource={resource_hooks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
+        "hook_install_ok profile={} installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} dialog={dialog_hooks} controls={control_hooks} fontfallback={font_fallbacks} fontsubst={font_substitutions} resource={resource_hooks} localehook={locale_hooks} internal={internal_hooks} child={child_hook} locale={} catalog={}",
         if ui_profile { "ui" } else { "file" },
         CONFIG
             .get()

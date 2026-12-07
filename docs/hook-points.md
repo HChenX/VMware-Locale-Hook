@@ -38,7 +38,11 @@
   SetWindowPos/ShowWindow 不会再次调度布局；同一对话框最多扩展 3 次，防止自触发循环和持续变大。
 - 布局只做一次延迟修复，不在 ShowWindow/SetWindowPos 内同步强制重绘，也不对每次 Button/Static
   的 MoveWindow/SetWindowPos 重新调度。否则向导/属性页快速切换会同时绘制多个层级并最终空白。
-- 内部 API 默认不 Hook；只有公开 API 无法覆盖且必须时才考虑有限、低风险的内部入口。
+- 对 win32u 的有限内部观察层：只按导出名 Hook `NtUserShowWindow`、`NtUserSetWindowPos`、
+  `NtUserMoveWindow`；GetProcAddress/MinHook 失败自动回退公开 API，不按 syscall 号、偏移或
+  mangled C++ 名称 Hook。
+- 复合向导（外层 #32770 + 嵌套 #32770 页面）在页面覆盖可见按钮行时，裁剪页面并置于按钮下方；
+  只做一次失效重绘，不同步强制绘制。克隆/新建虚拟机向导都走这条窄规则。
 - XUI 自绘控件不修改内部布局；仅当其暴露窗口文本时按控件宽度调整。
 
 ## 子进程

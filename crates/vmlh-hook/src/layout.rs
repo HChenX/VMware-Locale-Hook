@@ -112,8 +112,10 @@ pub unsafe fn run_now(dialog: HWND) {
         return;
     }
     let _guard = enter_layout();
+    crate::window_registry::repair_nested_pages(dialog);
     crate::font_fallback::apply_dialog(dialog);
     expand_dialog(dialog);
+    crate::window_registry::fix_right_buttons(dialog);
 }
 
 unsafe extern "system" fn timer_dialog(dialog: HWND, _: u32, _: usize, _: u32) {

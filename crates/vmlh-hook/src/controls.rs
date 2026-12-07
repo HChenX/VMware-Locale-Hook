@@ -155,7 +155,7 @@ unsafe extern "system" fn show_window(window: HWND, command: i32) -> i32 {
     let result = original(window, command);
     if !crate::dialogs::in_message_box() && !crate::layout::in_layout() {
         if name.eq_ignore_ascii_case("#32770") && command != SW_HIDE {
-            crate::layout::schedule(window);
+            crate::window_registry::discover_show(window);
         } else if name.eq_ignore_ascii_case("CNoFlickerButton")
             || name.eq_ignore_ascii_case("VMwareStaticLink")
         {
@@ -185,8 +185,12 @@ unsafe extern "system" fn set_window_pos(
         // Only show transitions trigger a repair.  Scheduling on every button
         // or control resize creates a layout storm and blank pages during
         // wizard/property-sheet transitions.
-        if name.eq_ignore_ascii_case("#32770") && flags & SWP_SHOWWINDOW != 0 {
-            crate::layout::schedule(window);
+        if name.eq_ignore_ascii_case("#32770") {
+            if flags & SWP_SHOWWINDOW != 0 {
+                crate::window_registry::discover_show(window);
+            } else {
+                crate::window_registry::discover_geometry(window);
+            }
         }
     }
     result
@@ -251,7 +255,7 @@ unsafe extern "system" fn create_window_ex_w(
     if !window.is_null() && !crate::dialogs::in_message_box() {
         let name = class_name(window);
         if name.eq_ignore_ascii_case("#32770") {
-            crate::layout::schedule(window);
+            crate::window_registry::discover_show(window);
         } else if name.eq_ignore_ascii_case("VMwareStaticLink")
             || name.eq_ignore_ascii_case("Static")
             || name.eq_ignore_ascii_case("Button")
