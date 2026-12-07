@@ -106,10 +106,10 @@ unsafe extern "system" fn draw_text_w(
         Some(buffer) => (buffer.as_ptr(), -1),
         None => (text, count),
     };
-    // Static controls sometimes draw with DT_NOCLIP.  With a wider CJK
-    // substitute font the last glyph can then appear outside the control's
-    // rect.  Keep the clip when we substituted the text; the layout pass has
-    // already sized the control.
+    // Static controls sometimes draw with DT_NOCLIP.  CJK glyphs can be wider
+    // than the font the control laid out with, so the last glyph may spill
+    // outside the control's rect.  Keep the clip whenever a rect is supplied;
+    // the deferred layout pass has already sized standard controls.
     let format = if !rect.is_null() && contains_cjk(pointer, length) {
         format & !0x0100
     } else {
