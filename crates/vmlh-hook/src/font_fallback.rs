@@ -25,6 +25,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 static FONT_CACHE: OnceLock<Mutex<HashMap<FontKey, usize>>> = OnceLock::new();
 static CBT_HOOK: AtomicUsize = AtomicUsize::new(0);
+static MODULE_HANDLE: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static THREAD_HOOKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
 type FontKey = (i32, i32, i32, u8, u8);
@@ -45,6 +50,7 @@ pub unsafe fn install(module: *mut c_void) -> usize {
     if CBT_HOOK.load(Ordering::Relaxed) != 0 {
         return 0;
     }
+    MODULE_HANDLE.store(module as usize, Ordering::Relaxed);
     let hook = SetWindowsHookExW(
         WH_CBT,
         Some(cbt_proc),
@@ -54,8 +60,31 @@ pub unsafe fn install(module: *mut c_void) -> usize {
     if hook.is_null() {
         return 0;
     }
+    THREAD_HOOKED.with(|value| value.set(true));
     CBT_HOOK.store(hook as usize, Ordering::Relaxed);
     1
+}
+
+/// A WH_CBT hook is per-thread.  DllMain usually runs on the injected remote
+/// thread, so the dialog-manager hook must also be installed on each UI thread
+/// that creates windows.  Called from text/font passes on the UI thread.
+pub unsafe fn ensure_thread_hook() {
+    if THREAD_HOOKED.with(|value| value.get()) {
+        return;
+    }
+    let module = MODULE_HANDLE.load(Ordering::Relaxed);
+    if module == 0 {
+        return;
+    }
+    let hook = SetWindowsHookExW(
+        WH_CBT,
+        Some(cbt_proc),
+        module as HHOOK,
+        GetCurrentThreadId(),
+    );
+    if !hook.is_null() {
+        THREAD_HOOKED.with(|value| value.set(true));
+    }
 }
 
 unsafe extern "system" fn cbt_proc(code: i32, wparam: usize, lparam: isize) -> isize {
@@ -93,6 +122,9 @@ pub unsafe fn apply_to_window(window: HWND) {
     if window.is_null() || crate::dialogs::in_message_box() {
         return;
     }
+    // Install the dialog-manager hook on this UI thread (WH_CBT is
+    // per-thread, while DllMain normally runs on the injection thread).
+    ensure_thread_hook();
     let class = class_name(window);
     if should_skip(window, &class) {
         return;
@@ -113,7 +145,7 @@ pub unsafe fn apply_to_window(window: HWND) {
     let mut translated: Option<Vec<u16>> = None;
     if matches!(
         class.to_ascii_lowercase().as_str(),
-        "static" | "button" | "syslink" | "#32770"
+        "static" | "button" | "syslink" | "vmwarestaticlink" | "cnoflickerbutton" | "#32770"
     ) {
         let source = String::from_utf16_lossy(text_slice);
         if let Some(target) = crate::text_bridge::translate(&source) {
@@ -132,7 +164,13 @@ pub unsafe fn apply_to_window(window: HWND) {
     if !contains_cjk(text) {
         return;
     }
-    let font = SendMessageW(window, WM_GETFONT, 0, 0) as HFONT;
+    let mut font = SendMessageW(window, WM_GETFONT, 0, 0) as HFONT;
+    if font.is_null() {
+        let parent = windows_sys::Win32::UI::WindowsAndMessaging::GetParent(window);
+        if !parent.is_null() {
+            font = SendMessageW(parent, WM_GETFONT, 0, 0) as HFONT;
+        }
+    }
     if font.is_null() {
         return;
     }
@@ -178,23 +216,6 @@ pub unsafe fn apply_to_window(window: HWND) {
     // the control, so we never re-enter its WM_PAINT from inside another hook.
     SendMessageW(window, WM_SETFONT, replacement as usize, 0);
     InvalidateRect(window, std::ptr::null(), 1);
-    // VMwareStaticLink ignores WM_SETFONT and paints with its own MS Shell Dlg
-    // font.  Rather than leaving a wall of tofu, fall back to the English
-    // source of the same string; the paragraph stays readable.
-    if class.eq_ignore_ascii_case("VMwareStaticLink") {
-        let applied = SendMessageW(window, WM_GETFONT, 0, 0) as HFONT;
-        if !applied.is_null() && !font_has_cjk(applied) {
-            let source_text = String::from_utf16_lossy(text);
-            if let Some(english) = crate::text_bridge::reverse_translate(&source_text) {
-                let wide: Vec<u16> = OsStr::new(&english)
-                    .encode_wide()
-                    .chain(std::iter::once(0))
-                    .collect();
-                SendMessageW(window, WM_SETTEXT, 0, wide.as_ptr() as isize);
-                crate::log("staticlink_font_fallback_english");
-            }
-        }
-    }
     if !LOGGED.swap(true, Ordering::Relaxed) {
         crate::log(&format!(
             "font_fallback class={} from={}",
@@ -226,17 +247,4 @@ unsafe fn class_name(window: HWND) -> String {
     let mut buffer = [0u16; 128];
     let length = GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32);
     String::from_utf16_lossy(&buffer[..length.max(0) as usize])
-}
-
-unsafe fn font_has_cjk(font: HFONT) -> bool {
-    let mut logfont: LOGFONTW = std::mem::zeroed();
-    if GetObjectW(
-        font,
-        std::mem::size_of::<LOGFONTW>() as i32,
-        &mut logfont as *mut LOGFONTW as *mut c_void,
-    ) <= 0
-    {
-        return false;
-    }
-    is_cjk_face(&logfont.lfFaceName)
 }

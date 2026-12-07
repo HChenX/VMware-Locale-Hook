@@ -10,29 +10,25 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use minhook::MinHook;
-use windows_sys::Win32::Foundation::{HWND, RECT, SIZE};
+use windows_sys::Win32::Foundation::RECT;
 
 use crate::font_util::{contains_cjk as slice_contains_cjk, is_cjk_face, preferred_face, set_face};
 use crate::text_bridge;
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, GetCurrentObject, GetObjectW, GetTextExtentPoint32W, SelectObject,
-    WindowFromDC, DRAWTEXTPARAMS, HDC, HFONT, LOGFONTW, OBJ_FONT,
+    CreateFontIndirectW, GetCurrentObject, GetObjectW, SelectObject, DRAWTEXTPARAMS, HDC, HFONT,
+    LOGFONTW, OBJ_FONT,
 };
 
 const DEFAULT_CHARSET: u8 = 1;
-const DT_SINGLELINE: u32 = 0x20;
-const DT_CALCRECT: u32 = 0x400;
 
 static ORIGINAL_DRAW_TEXT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_DRAW_TEXT_EX: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_TEXT_OUT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_EXT_TEXT_OUT: AtomicUsize = AtomicUsize::new(0);
-type FontKey = (i32, i32, u8);
+type FontKey = (String, i32, i32, i32, i32, u8, u8, u8, i32, i32);
 type FontCache = Mutex<HashMap<FontKey, usize>>;
 
 static FONT_CACHE: OnceLock<FontCache> = OnceLock::new();
-type FitKey = (i32, i32, u8, u8);
-static FIT_CACHE: OnceLock<Mutex<HashMap<FitKey, usize>>> = OnceLock::new();
 static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 type DrawTextWFn = unsafe extern "system" fn(HDC, *const u16, i32, *mut RECT, u32) -> i32;
@@ -102,22 +98,15 @@ unsafe extern "system" fn draw_text_w(
     if crate::dialogs::in_message_box() {
         return original(dc, text, count, rect, format);
     }
+    if !text_bridge::should_translate_dc(dc) {
+        return original(dc, text, count, rect, format);
+    }
     let translated = text_bridge::translate_wide(text, count);
     let (pointer, length) = match &translated {
         Some(buffer) => (buffer.as_ptr(), -1),
         None => (text, count),
     };
-    let mut expanded: Option<RECT> = None;
-    if let Some(rect) = rect.as_ref() {
-        expanded = expanded_rect(dc, pointer, length, rect, format, rect);
-    }
-    let rect_ptr = expanded
-        .as_mut()
-        .map(|value| value as *mut RECT)
-        .unwrap_or(rect);
-    with_fitted_font(dc, pointer, length, rect, format, || {
-        original(dc, pointer, length, rect_ptr, format)
-    })
+    with_cjk_font(dc, pointer, length, || original(dc, pointer, length, rect, format))
 }
 
 unsafe extern "system" fn draw_text_ex_w(
@@ -136,21 +125,16 @@ unsafe extern "system" fn draw_text_ex_w(
     if crate::dialogs::in_message_box() {
         return original(dc, text, count, rect, format, params);
     }
+    if !text_bridge::should_translate_dc(dc) {
+        return original(dc, text, count, rect, format, params);
+    }
     let translated = text_bridge::translate_wide(text, count);
     let (pointer, length) = match &translated {
         Some(buffer) => (buffer.as_ptr(), -1),
         None => (text, count),
     };
-    let mut expanded: Option<RECT> = None;
-    if let Some(rect) = rect.as_ref() {
-        expanded = expanded_rect(dc, pointer, length, rect, format, rect);
-    }
-    let rect_ptr = expanded
-        .as_mut()
-        .map(|value| value as *mut RECT)
-        .unwrap_or(rect);
-    with_fitted_font(dc, pointer, length, rect, format, || {
-        original(dc, pointer, length, rect_ptr, format, params)
+    with_cjk_font(dc, pointer, length, || {
+        original(dc, pointer, length, rect, format, params)
     })
 }
 
@@ -161,6 +145,9 @@ unsafe extern "system" fn text_out_w(dc: HDC, x: i32, y: i32, text: *const u16, 
     }
     let original: TextOutWFn = std::mem::transmute(address);
     if crate::dialogs::in_message_box() {
+        return original(dc, x, y, text, count);
+    }
+    if !text_bridge::should_translate_dc(dc) {
         return original(dc, x, y, text, count);
     }
     let translated = text_bridge::translate_wide(text, count);
@@ -189,6 +176,9 @@ unsafe extern "system" fn ext_text_out_w(
     if crate::dialogs::in_message_box() {
         return original(dc, x, y, options, rect, text, count, dx);
     }
+    if !text_bridge::should_translate_dc(dc) {
+        return original(dc, x, y, options, rect, text, count, dx);
+    }
     let translated = text_bridge::translate_wide(text, count as i32);
     let (pointer, length) = match &translated {
         Some(buffer) => (buffer.as_ptr(), (buffer.len() - 1) as u32),
@@ -197,133 +187,6 @@ unsafe extern "system" fn ext_text_out_w(
     with_cjk_font(dc, pointer, length as i32, || {
         original(dc, x, y, options, rect, pointer, length, dx)
     })
-}
-
-unsafe fn expanded_rect(
-    dc: HDC,
-    text: *const u16,
-    count: i32,
-    rect: *const RECT,
-    format: u32,
-    original: &RECT,
-) -> Option<RECT> {
-    if text.is_null() || rect.is_null() || format & DT_CALCRECT != 0 {
-        return None;
-    }
-    if format & 0x10 != 0 {
-        // DT_WORDBREAK: wrapping is handled by the caller.
-        return None;
-    }
-    let available = original.right - original.left;
-    if available <= 0 {
-        return None;
-    }
-    let measured = text_width(dc, text, count);
-    if measured + 12 <= available {
-        return None;
-    }
-    let width = measured.saturating_add(24).max(available).min(1200);
-    let mut expanded = *original;
-    expanded.right = expanded.left + width;
-    Some(expanded)
-}
-
-unsafe fn with_fitted_font<F>(
-    dc: HDC,
-    text: *const u16,
-    count: i32,
-    rect: *const RECT,
-    format: u32,
-    draw: F,
-) -> i32
-where
-    F: FnOnce() -> i32,
-{
-    if text.is_null() || !contains_cjk(text, count) || format & DT_CALCRECT != 0 || !should_fit(dc)
-    {
-        return with_cjk_font(dc, text, count, draw);
-    }
-    let original = GetCurrentObject(dc, OBJ_FONT as u32);
-    let base = cjk_font_for(dc);
-    if let Some(font) = base {
-        SelectObject(dc, font);
-    }
-    if let Some(rect) = rect.as_ref() {
-        let available = (rect.right - rect.left).max(0);
-        if available > 0 && format & DT_SINGLELINE != 0 && text_width(dc, text, count) > available {
-            let current = GetCurrentObject(dc, OBJ_FONT as u32);
-            let mut source: LOGFONTW = std::mem::zeroed();
-            if !current.is_null()
-                && GetObjectW(
-                    current,
-                    std::mem::size_of::<LOGFONTW>() as i32,
-                    &mut source as *mut LOGFONTW as *mut c_void,
-                ) > 0
-            {
-                for ratio in [95u8, 90] {
-                    if let Some(font) = fitted_font(&source, ratio) {
-                        SelectObject(dc, font);
-                        if text_width(dc, text, count) <= available {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let result = draw();
-    if !original.is_null() {
-        SelectObject(dc, original);
-    }
-    result
-}
-
-unsafe fn text_width(dc: HDC, text: *const u16, count: i32) -> i32 {
-    let length = if count < 0 {
-        let mut length = 0usize;
-        while length < 32768 && *text.add(length) != 0 {
-            length += 1;
-        }
-        length as i32
-    } else {
-        count
-    };
-    let mut size: SIZE = std::mem::zeroed();
-    if GetTextExtentPoint32W(dc, text, length, &mut size) != 0 {
-        size.cx
-    } else {
-        0
-    }
-}
-
-unsafe fn fitted_font(base: &LOGFONTW, ratio: u8) -> Option<HFONT> {
-    let key = (base.lfHeight, base.lfWeight, base.lfItalic, ratio);
-    let cache = FIT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut cache = cache.lock().ok()?;
-    if let Some(font) = cache.get(&key) {
-        return Some(*font as HFONT);
-    }
-    let mut logfont = *base;
-    logfont.lfHeight = ((base.lfHeight as f32) * (ratio as f32 / 100.0)).round() as i32;
-    logfont.lfWidth = 0;
-    logfont.lfCharSet = DEFAULT_CHARSET;
-    if !is_cjk_face(&logfont.lfFaceName) {
-        let face = preferred_face();
-        set_face(&mut logfont.lfFaceName, &face);
-    }
-    let font = CreateFontIndirectW(&logfont);
-    if font.is_null() {
-        return None;
-    }
-    cache.insert(key, font as usize);
-    Some(font)
-}
-
-unsafe fn should_fit(dc: HDC) -> bool {
-    // Any window-backed DC can be measured; the caller only shrinks single-line
-    // text when it still overflows after rect expansion.  Minimum scale is 90%
-    // so the result stays visually consistent.
-    !(WindowFromDC(dc) as HWND).is_null()
 }
 
 unsafe fn with_cjk_font<F>(dc: HDC, text: *const u16, count: i32, draw: F) -> i32
@@ -365,42 +228,46 @@ unsafe fn contains_cjk(text: *const u16, count: i32) -> bool {
 unsafe fn cjk_font_for(dc: HDC) -> Option<HFONT> {
     let current = GetCurrentObject(dc, OBJ_FONT as u32);
     let mut logfont: LOGFONTW = std::mem::zeroed();
-    let mut key = (-16i32, 400i32, 0u8);
     if !current.is_null() {
         let copied = GetObjectW(
             current,
             std::mem::size_of::<LOGFONTW>() as i32,
             &mut logfont as *mut LOGFONTW as *mut c_void,
         );
-        if copied > 0 {
-            if is_cjk_face(&logfont.lfFaceName) {
-                return None;
-            }
-            key = (
-                if logfont.lfHeight == 0 {
-                    -16
-                } else {
-                    logfont.lfHeight
-                },
-                logfont.lfWeight,
-                logfont.lfItalic,
-            );
+        if copied > 0 && is_cjk_face(&logfont.lfFaceName) {
+            return None;
         }
     }
+    if logfont.lfHeight == 0 {
+        logfont.lfHeight = -16;
+    }
+    if logfont.lfWeight == 0 {
+        logfont.lfWeight = 400;
+    }
+    let face = crate::font_util::wide_string(logfont.lfFaceName.as_ptr());
+    let key = (
+        face,
+        logfont.lfHeight,
+        logfont.lfWidth,
+        logfont.lfWeight,
+        logfont.lfEscapement,
+        logfont.lfItalic,
+        logfont.lfUnderline,
+        logfont.lfStrikeOut,
+        logfont.lfQuality as i32,
+        logfont.lfPitchAndFamily as i32,
+    );
     let cache = FONT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut cache = cache.lock().ok()?;
     if let Some(font) = cache.get(&key) {
         return Some(*font as HFONT);
     }
-    let mut replacement: LOGFONTW = std::mem::zeroed();
-    replacement.lfHeight = key.0;
-    replacement.lfWidth = 0;
-    replacement.lfWeight = key.1;
-    replacement.lfItalic = key.2;
+    // Preserve every metric field (including width/quality/orientation) so a
+    // shadow and its foreground text always resolve to the same substitute.
+    let mut replacement = logfont;
     replacement.lfCharSet = DEFAULT_CHARSET;
-    replacement.lfQuality = 5; // CLEARTYPE_QUALITY
-    let face = preferred_face();
-    set_face(&mut replacement.lfFaceName, &face);
+    let preferred = preferred_face();
+    set_face(&mut replacement.lfFaceName, &preferred);
     let font = CreateFontIndirectW(&replacement);
     if font.is_null() {
         return None;

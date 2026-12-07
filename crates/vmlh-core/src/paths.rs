@@ -20,6 +20,10 @@ pub struct HookConfig {
     pub locale: String,
     /// Absolute path of the merged `.vmsg` catalog.
     pub catalog: String,
+    /// Absolute VMware installation directory. Child-process injection only
+    /// targets executables below this directory.
+    #[serde(default)]
+    pub install_dir: String,
     /// Directory containing the active language pack (used for resources).
     #[serde(default)]
     pub pack_dir: String,
@@ -37,6 +41,7 @@ impl Default for HookConfig {
         Self {
             locale: String::new(),
             catalog: String::new(),
+            install_dir: String::new(),
             pack_dir: String::new(),
             force_catalog: true,
             resources: BTreeMap::new(),
@@ -119,6 +124,7 @@ mod tests {
         HookConfig {
             locale: "zh_CN".to_string(),
             catalog: "C:\\cache\\zh_CN.vmsg".to_string(),
+            install_dir: "C:\\fixtures\\vmware".to_string(),
             pack_dir: "C:\\fixtures\\packs\\zh_CN".to_string(),
             force_catalog: true,
             resources: BTreeMap::new(),

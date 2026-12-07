@@ -18,8 +18,11 @@ use windows_sys::Win32::Foundation::HWND;
 use minhook::MinHook;
 use vmlh_core::validate::parse_args;
 use windows_sys::Win32::Globalization::{MultiByteToWideChar, WideCharToMultiByte};
+use windows_sys::Win32::Graphics::Gdi::{HDC, WindowFromDC};
 use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
-use windows_sys::Win32::UI::WindowsAndMessaging::GetDlgItem;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetDlgItem,
+};
 
 const CP_ACP: u32 = 0;
 
@@ -63,7 +66,7 @@ pub unsafe fn load(path: Option<&str>) {
     // Add accelerator-free variants so owner-drawn text still matches.
     for (source, target) in map.clone() {
         if source.contains('&') {
-            map.entry(source.replace('&', "")).or_insert(target.clone());
+            map.entry(strip_accelerators(&source)).or_insert(target.clone());
         }
         if source.ends_with("...") {
             map.entry(source.replace("...", "…"))
@@ -146,9 +149,61 @@ pub unsafe fn install() -> usize {
     installed
 }
 
-/// Best-effort inverse lookup used when a legacy control cannot render CJK.
-pub fn reverse_translate(text: &str) -> Option<String> {
-    REVERSE.get()?.get(text).cloned()
+fn strip_accelerators(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '&' {
+            if chars.peek() == Some(&'&') {
+                chars.next();
+                out.push('&');
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn class_name(window: HWND) -> String {
+    if window.is_null() {
+        return String::new();
+    }
+    let mut buffer = [0u16; 128];
+    let length = unsafe { GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32) };
+    String::from_utf16_lossy(&buffer[..length.max(0) as usize])
+}
+
+/// True when a window shows application/user data rather than UI chrome.
+/// Translating an Edit/Combo/List content would corrupt user input or VM names.
+pub fn should_translate_window(window: HWND) -> bool {
+    if window.is_null() {
+        return true;
+    }
+    let lower = class_name(window).to_ascii_lowercase();
+    if lower.contains("richedit")
+        || lower == "edit"
+        || lower == "combobox"
+        || lower == "listbox"
+        || lower == "syslistview32"
+        || lower == "systreeview32"
+        || lower == "systabcontrol32"
+    {
+        return false;
+    }
+    true
+}
+
+/// DC-backed drawing: only skip controls that contain editable user input.
+/// List/tree/combo DCs are allowed because VMware's legacy preference pages
+/// draw their UI labels and option strings there with DrawText.
+pub fn should_translate_dc(dc: HDC) -> bool {
+    let window = unsafe { WindowFromDC(dc) } as HWND;
+    if window.is_null() {
+        return true;
+    }
+    let lower = class_name(window).to_ascii_lowercase();
+    !(lower.contains("richedit") || lower == "edit")
 }
 
 pub fn translate(text: &str) -> Option<String> {
@@ -217,8 +272,12 @@ unsafe extern "system" fn set_window_text_w(window: *mut c_void, text: *const u1
     if crate::dialogs::in_message_box() {
         return original(window, text);
     }
-    let result = if let Some(translated) = translate_wide(text, -1) {
-        original(window, translated.as_ptr())
+    let result = if should_translate_window(window as HWND) {
+        if let Some(translated) = translate_wide(text, -1) {
+            original(window, translated.as_ptr())
+        } else {
+            original(window, text)
+        }
     } else {
         original(window, text)
     };
@@ -242,12 +301,16 @@ unsafe extern "system" fn set_dlg_item_text_w(
     if crate::dialogs::in_message_box() {
         return original(dialog, item, text);
     }
-    let result = if let Some(translated) = translate_wide(text, -1) {
-        original(dialog, item, translated.as_ptr())
+    let control = GetDlgItem(dialog as HWND, item);
+    let result = if should_translate_window(control) {
+        if let Some(translated) = translate_wide(text, -1) {
+            original(dialog, item, translated.as_ptr())
+        } else {
+            original(dialog, item, text)
+        }
     } else {
         original(dialog, item, text)
     };
-    let control = GetDlgItem(dialog as HWND, item);
     if !control.is_null() {
         crate::font_fallback::apply_to_window(control);
         crate::layout::schedule_window(control);
@@ -264,8 +327,12 @@ unsafe extern "system" fn set_window_text_a(window: *mut c_void, text: *const u8
     if crate::dialogs::in_message_box() {
         return original(window, text);
     }
-    let result = if let Some(translated) = translate_ansi(text) {
-        original(window, translated.as_ptr())
+    let result = if should_translate_window(window as HWND) {
+        if let Some(translated) = translate_ansi(text) {
+            original(window, translated.as_ptr())
+        } else {
+            original(window, text)
+        }
     } else {
         original(window, text)
     };
@@ -287,12 +354,16 @@ unsafe extern "system" fn set_dlg_item_text_a(
     if crate::dialogs::in_message_box() {
         return original(dialog, item, text);
     }
-    let result = if let Some(translated) = translate_ansi(text) {
-        original(dialog, item, translated.as_ptr())
+    let control = GetDlgItem(dialog as HWND, item);
+    let result = if should_translate_window(control) {
+        if let Some(translated) = translate_ansi(text) {
+            original(dialog, item, translated.as_ptr())
+        } else {
+            original(dialog, item, text)
+        }
     } else {
         original(dialog, item, text)
     };
-    let control = GetDlgItem(dialog as HWND, item);
     if !control.is_null() {
         crate::font_fallback::apply_to_window(control);
         crate::layout::schedule_window(control);

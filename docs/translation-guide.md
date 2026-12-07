@@ -64,40 +64,33 @@ VMware 使用 printf 风格格式：
 
 部分旧字符串使用 `_F` 作为助记符，可写作 `(_F)`。翻译脚本会自动处理这两类标记。
 
-## 生成与校验
+## 官方导入、人工翻译与校验
 
 ```powershell
 vmlh extract --out reference.json
-python scripts/translate.py --reference reference.json --locale zh_CN \
-    --out packs/zh_CN/strings --cache build/mt-cache-zh_CN.json
-vmlh check --pack packs/zh_CN --reference reference.json --strict
+python scripts/import_official.py --official "<官方目录>\vmware.vmsg" --reference reference.json --pack packs/zh_CN --out build/official-import
+python scripts/build_text_map.py --pack packs/zh_CN --out packs/zh_CN/text-map.json --overrides packs/zh_CN/text-map-overrides.json
+vmlh check --pack packs/zh_CN --reference reference.json --strict --require-coverage
 vmlh build --pack packs/zh_CN --reference reference.json --out build/zh_CN.vmsg
 ```
 
-翻译脚本使用公开翻译接口，需要网络；它会保护格式参数、转义和快捷键，应用术语表，
-并缓存结果以支持中断续跑。输出是可用的机器翻译初稿，建议人工复核后将状态改为 `reviewed`。
+- 官方存在的 key 使用 `status: imported-official`；格式参数不一致的官方文本写入
+  `official-overrides.jsonl` 修正。
+- 官方缺失的 key 写入 `catalog-manual.jsonl`，`status: reviewed`，必须人工翻译。
+- 禁止使用 `scripts/translate.py`、在线翻译或机器翻译缓存；audit 会拒绝 `status: machine`。
+- zh_TW 由官方 zh_CN 经 OpenCC 派生，状态为 `converted-official`，不冒充人工审校。
 
 ## 旧版资源界面
 
 首选项页签、虚拟网络编辑器等界面使用编译进程序的英文对话框/菜单/字符串表；不再重建或替换
-任何 VMware DLL。流程：
+任何 VMware DLL。官方 vmui/vmappsdk 资源由 `scripts/extract_official_resources.py` 在构建期
+提取，运行时按英文源文本映射。`channel: "ui"` 的条目只进入运行时文本桥；
+`channel: "catalog"` 才进入 `vmware.vmsg`。
 
-```powershell
-# 1. 用 MinGW windres 转储英文资源（仅开发期需要）
-windres -i "C:\Program Files\VMware\VMware Workstation\vmware.exe" -o build/vmware-en.rc
-windres -i "C:\Program Files\VMware\VMware Workstation\vmapputil.dll" -o build/vmapputil-en.rc
-
-# 2. 提取英文 UI 原文
-python scripts/extract_ui.py --rc "vmware.exe=build/vmware-en.rc" \
-  --rc "vmapputil.dll=build/vmapputil-en.rc" --out build/reference-ui-en.json
-
-# 3. 写入 channel: "ui" 的条目（不进入 vmsg）
-python scripts/add_ui_translations.py
-python scripts/fix_known_terms.py     # 重新生成 text-map.json
-```
-
-`channel: "ui"` 的条目只进入运行时文本桥；`channel: "catalog"` 才进入 `vmware.vmsg`。
-对话框模板中的英文在激活后由 Hook 翻译，因此不再需要重建或替换任何 VMware 资源 DLL。
+~~~powershell
+python scripts/extract_official_resources.py --official-vmui "<官方目录>\vmui-zh_CN.dll" --official-vmappsdk "<官方目录>\vmappsdk-zh_CN.dll" --current-exe "C:\Program Files\VMware\VMware Workstation\vmware.exe" --current-vmapputil "C:\Program Files\VMware\VMware Workstation\vmapputil.dll" --out build\official-import
+python scripts/build_text_map.py --pack packs/zh_CN --out packs/zh_CN/text-map.json --overrides packs/zh_CN/text-map-overrides.json
+~~~
 
 ## 审校建议
 
@@ -118,9 +111,9 @@ python scripts/audit.py --pack packs/zh_CN --locale zh_CN \
   --json-out build/audit-zh_CN.json --markdown-out build/audit-zh_CN.md --strict
 ```
 
-当前 zh_CN / zh_TW 均为 **0 error / 0 warning**（7035 条，含 123 条 `ui` 条目）。已修正的典型问题：
+当前 zh_CN 为 **0 error / 0 warning**（7094 条，含 187 条 `ui` 条目）；zh_TW 仍为 OpenCC 派生。已修正的典型问题：
 
-- “VMware Workstation”被机器翻译成“VMware 工作站”；
+- “VMware Workstation”曾被误译为“VMware 工作站”，现统一保留品牌名；
 - “guest operating system”被译成“客户操作系统”（统一为“客户机操作系统”）；
 - 同源多译（&Password:、&User name:、&Scan for Virtual Machines...、Suspended、&Remove）；
 - 一条整段未翻译的 `msg.vmhs.maxOpenVMs`。

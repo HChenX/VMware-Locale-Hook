@@ -1,5 +1,13 @@
 # 兼容性与验证
 
+## 官方译文与覆盖
+
+- 简体中文优先使用 VMware Workstation 17.6.4 官方 `vmware.vmsg`；当前 26.0.1 的
+  6907 个非空 reference key 中，官方覆盖 6725 个，20 个格式/语义修正，162 个人工翻译。
+- 官方 `vmui-zh_CN.dll` / `vmappsdk-zh_CN.dll` 的菜单、对话框、字符串表译文在构建期提取；
+  运行时仍按英文源文本映射，不使用资源 ID。
+- 官方 DLL 不进入安装产物，安装目录运行前后哈希一致。
+
 ## 语言资源契约
 
 本工具依赖以下稳定契约，不依赖内部函数偏移或特征码：
@@ -33,7 +41,7 @@
 - 首选项 5 次打开/关闭、页面切换：无 COMCTL32 崩溃；
 - 长静态说明文字（如额外内存说明）自动换行，不再被右边界裁掉；
 - 新建虚拟机向导客户机系统页：不再出现异常转圈图标，长说明正常换行；
-- 语言包审计：`python scripts/audit.py ... --strict` 对 zh_CN / zh_TW 均为 0 error / 0 warning。
+- 语言包审计：`python scripts/audit.py ... --strict` 对 zh_CN 为 0 error / 0 warning；zh_TW 为 OpenCC 派生，仍需人工审校。
 
 ## 已知上游崩溃（与汉化无关）
 
@@ -72,7 +80,7 @@ VMware 自身可能无法初始化日志。
   ja 卫星作为回退。
 - 旧版对话框/菜单/字符串表使用 `vmware.exe` / `vmapputil.dll` 的内置英文资源；Hook 在对话框
   激活后翻译控件文本，并在 `LoadString`/`MessageBoxW`/`DrawText` 等边界兜底。
-- `scripts/extract_ui.py` 从 `windres` 转储提取了 226 条英文 UI 字符串；
-  `scripts/add_ui_translations.py` 补充了 123 条常用对话框/菜单译文（`channel: "ui"`）。
+- `scripts/extract_official_resources.py` 从官方 vmui/vmappsdk 资源提取并配对 UI 文本；
+  当前 `ui-resources.jsonl` 共 187 条（官方导入 + 人工补充），`channel: "ui"`。
 - 语言包不再包含任何 VMware 派生资源 DLL；安装脚本会清理旧的 `resources/` 目录。
-- 审计结果：zh_CN/zh_TW 均 0 error / 0 warning（7035 条，含 123 条 UI channel）。
+- 审计结果：zh_CN 0 error / 0 warning（7094 条，含 187 条 UI channel）；zh_TW 为 OpenCC 派生，仍需人工审校。

@@ -293,9 +293,16 @@ pub fn compose(packs: &[Pack], reference: Option<&Reference>) -> BuildResult {
     report.warnings = warnings;
 
     if let Some(reference) = reference {
-        report.reference_keys = reference.keys.len();
+        report.reference_keys = reference
+            .keys
+            .values()
+            .filter(|entry| !entry.source.trim().is_empty())
+            .count();
         let mut missing_by_module: BTreeMap<String, usize> = BTreeMap::new();
         for (key, entry) in &reference.keys {
+            if entry.source.trim().is_empty() {
+                continue;
+            }
             if catalog.contains_key(key) {
                 report.translated_reference_keys += 1;
             } else {

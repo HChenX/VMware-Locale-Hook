@@ -30,7 +30,25 @@ const PROCESS_CREATE_THREAD: u32 = 0x0002;
 const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
 const PROCESS_VM_OPERATION: u32 = 0x0008;
 const PROCESS_VM_WRITE: u32 = 0x0020;
-const CHILD_ALLOWLIST: [&str; 1] = ["vmnetcfg.exe"];
+
+/// Processes that render VMware UI. They receive the full hook set (text,
+/// fonts, layout, menus). Other executables below the installation directory
+/// still receive the hook so they can read the localized catalog and propagate
+/// injection to their own children, but run in a file-only profile.
+const UI_EXES: [&str; 5] = [
+    "vmware.exe",
+    "vmnetcfg.exe",
+    "vmware-tray.exe",
+    "vmware-kvm.exe",
+    "vmware-remotemks.exe",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InjectionPlan {
+    target: String,
+    ui: bool,
+    append_locale: bool,
+}
 
 static ORIGINAL_CREATE_PROCESS: AtomicUsize = AtomicUsize::new(0);
 static HOOK_PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -83,16 +101,19 @@ unsafe extern "system" fn create_process_w(
     }
     let original: CreateProcessWFn = std::mem::transmute(address);
     let target = target_name(application, command_line);
-    let inject = wants_injection(&target);
+    let plan = injection_plan(&target, current_directory);
+    let inject = plan.is_some();
     let caller_suspended = creation_flags & CREATE_SUSPENDED != 0;
     let actual_flags = if inject && !caller_suspended {
         creation_flags | CREATE_SUSPENDED
     } else {
         creation_flags
     };
-    let owned_command_line: Option<Vec<u16>> = if inject && !command_line.is_null() {
+    let owned_command_line: Option<Vec<u16>> = if plan.as_ref().is_some_and(|plan| plan.append_locale)
+        && !command_line.is_null()
+    {
         let line = crate::wide_string(command_line);
-        if line.to_ascii_lowercase().contains("--locale") {
+        if has_locale_argument(&line) {
             None
         } else {
             let locale = crate::configured_locale().unwrap_or_else(|| "zh_CN".to_string());
@@ -121,12 +142,17 @@ unsafe extern "system" fn create_process_w(
         return result;
     }
     let process_id = (*process_information).dwProcessId;
-    if let Some(hook) = HOOK_PATH.get() {
+    if let (Some(plan), Some(hook)) = (plan.as_ref(), HOOK_PATH.get()) {
         match inject_process(process_id, hook) {
-            Ok(()) => crate::log(&format!("inject_child target={} pid={process_id}", target)),
+            Ok(()) => crate::log(&format!(
+                "inject_child target={} profile={} pid={process_id}",
+                plan.target,
+                if plan.ui { "ui" } else { "file" }
+            )),
             Err(error) => crate::log(&format!(
-                "inject_child_failed target={} pid={process_id} error={error}",
-                target
+                "inject_child_failed target={} profile={} pid={process_id} error={error}",
+                plan.target,
+                if plan.ui { "ui" } else { "file" }
             )),
         }
     }
@@ -139,9 +165,67 @@ unsafe extern "system" fn create_process_w(
     result
 }
 
-fn wants_injection(target: &str) -> bool {
-    let name = file_name(target).to_ascii_lowercase();
-    CHILD_ALLOWLIST.contains(&name.as_str())
+/// Decide whether a child process needs the hook. Only executables below the
+/// configured VMware installation directory are candidates; external programs
+/// (browsers, Explorer, ...) are never injected.
+fn injection_plan(target: &str, current_directory: *const u16) -> Option<InjectionPlan> {
+    let config = crate::CONFIG.get()?;
+    if config.install_dir.is_empty() {
+        return None;
+    }
+    let resolved = resolve_target_path(target, current_directory)?;
+    if !under_install_dir(&resolved, &config.install_dir) {
+        return None;
+    }
+    let name = file_name(&resolved).to_ascii_lowercase();
+    if !name.ends_with(".exe") {
+        return None;
+    }
+    let ui = UI_EXES.contains(&name.as_str());
+    let append_locale = ui && (name == "vmware.exe" || name == "vmnetcfg.exe");
+    Some(InjectionPlan {
+        target: resolved,
+        ui,
+        append_locale,
+    })
+}
+
+fn resolve_target_path(target: &str, current_directory: *const u16) -> Option<String> {
+    if target.is_empty() {
+        return None;
+    }
+    let path = Path::new(target);
+    if path.is_absolute() {
+        return Some(path.to_string_lossy().into_owned());
+    }
+    let base = if current_directory.is_null() {
+        std::env::current_dir().ok()?
+    } else {
+        PathBuf::from(crate::wide_string(current_directory))
+    };
+    let joined = base.join(path);
+    Some(joined.to_string_lossy().into_owned())
+}
+
+fn under_install_dir(target: &str, install_dir: &str) -> bool {
+    let target = target.replace('/', "\\").to_ascii_lowercase();
+    let mut install = install_dir.replace('/', "\\").to_ascii_lowercase();
+    while install.ends_with('\\') {
+        install.pop();
+    }
+    if install.is_empty() {
+        return false;
+    }
+    target.len() > install.len()
+        && target.starts_with(&install)
+        && target.as_bytes().get(install.len()) == Some(&b'\\')
+}
+
+fn has_locale_argument(command_line: &str) -> bool {
+    command_line.split_whitespace().any(|part| {
+        let part = part.trim_matches('"');
+        part == "--locale" || part.starts_with("--locale=")
+    })
 }
 
 fn target_name(application: *const u16, command_line: *const u16) -> String {

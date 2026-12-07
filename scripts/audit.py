@@ -207,12 +207,18 @@ def audit(pack: Path, locale: str, reference, text_map):
                     )
 
         if not re.search(r"[\u3400-\u9fff]", target) and re.search(r"[A-Za-z]{3,}", source):
-            if not technical and not PROPER_NOUN.match(source.strip()) and not source.strip().isupper():
+            if (
+                (key, "untranslated") not in exceptions
+                and not technical
+                and not PROPER_NOUN.match(source.strip())
+                and not source.strip().isupper()
+            ):
                 add(issues, "warning", "untranslated", key, module, source, target, "target has no CJK")
 
         if (
             target == source
             and source.strip()
+            and (key, "identity") not in exceptions
             and not technical
             and not PROPER_NOUN.match(source.strip())
             and not source.strip().isupper()

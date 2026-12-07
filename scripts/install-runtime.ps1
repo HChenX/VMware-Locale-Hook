@@ -30,7 +30,11 @@ $hook = Get-ChildItem $Source -Filter 'vmlh*hook.dll' | Select-Object -First 1
 if (-not $hook) { throw 'hook DLL not found in build output' }
 Copy-Item $hook.FullName (Join-Path $Destination 'vmlh-hook.dll') -Force
 $packs = Join-Path $root 'packs'
-if (Test-Path $packs) { Copy-Item $packs $Destination -Recurse -Force }
+if (Test-Path $packs) {
+    $destinationPacks = Join-Path $Destination 'packs'
+    if (Test-Path $destinationPacks) { Remove-Item $destinationPacks -Recurse -Force }
+    Copy-Item $packs $Destination -Recurse -Force
+}
 # The runtime must not ship VMware-derived resource DLLs.
 Get-ChildItem (Join-Path $Destination 'packs') -Directory -ErrorAction SilentlyContinue | ForEach-Object {
     $resources = Join-Path $_.FullName 'resources'

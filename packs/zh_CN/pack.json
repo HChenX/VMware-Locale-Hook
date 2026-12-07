@@ -8,7 +8,7 @@
   ],
   "displayName": "简体中文",
   "englishName": "Simplified Chinese",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "requires": {
     "product": "",
     "min": "17.0.0",
@@ -23,5 +23,5 @@
   "authors": [
     "VMLH contributors"
   ],
-  "notes": "Machine translation + reviewed overrides; runtime dialog/menu resources are translated through the text bridge, no VMware-derived DLLs."
+  "notes": "Official VMware Workstation 17.6.4 zh_CN translations (catalog and UI resources) plus hand-reviewed translations for keys absent from 17.6.4. No machine translation. Runtime resources are translated through source-text mapping; no VMware-derived DLL is shipped."
 }

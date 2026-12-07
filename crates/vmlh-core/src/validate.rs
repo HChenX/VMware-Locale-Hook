@@ -190,6 +190,14 @@ pub fn check_pack(pack: &Pack, reference: &Reference) -> CheckReport {
         if entry.channel == "ui" {
             continue;
         }
+        if entry.status == "machine" || entry.note.to_ascii_lowercase().contains("machine translation") {
+            report.errors.push(Issue {
+                severity: Severity::Error,
+                key: key.clone(),
+                module: entry.module.clone(),
+                message: "machine translations are not allowed in a release pack".to_string(),
+            });
+        }
         if entry.target.trim().is_empty() {
             if entry.status != "todo" && entry.status != "rejected" {
                 report.warnings.push(Issue {
@@ -253,8 +261,10 @@ pub fn check_pack(pack: &Pack, reference: &Reference) -> CheckReport {
     report.stats.covered_reference_keys = covered;
     report.stats.missing_reference_keys = reference
         .keys
-        .keys()
-        .filter(|key| !pack.entries.contains_key(*key))
+        .iter()
+        .filter(|(key, entry)| {
+            !entry.source.trim().is_empty() && !pack.entries.contains_key(*key)
+        })
         .count();
     report
 }

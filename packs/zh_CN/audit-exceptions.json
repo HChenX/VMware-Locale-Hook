@@ -10,6 +10,391 @@
       "key": "msg.vmui.menu.cnxPopup.remove",
       "rule": "text-map",
       "reason": "The flat source map cannot carry both 移除 and 删除 for '&Remove'; this key is driven by the vmsg catalog, so the map's generic 删除 is acceptable."
+    },
+    {
+      "key": "msg.cui.VM.applianceNotesTransition",
+      "rule": "same-source",
+      "reason": "official 17.6.4 uses context-specific wording for the same English source; both are intentional."
+    },
+    {
+      "key": "msg.vmkvm.usageFmt",
+      "rule": "same-source",
+      "reason": "official 17.6.4 uses context-specific wording for the same English source; both are intentional."
+    },
+    {
+      "key": "msg.wui.dialog.messageLog.extraDetail",
+      "rule": "same-source",
+      "reason": "official 17.6.4 uses context-specific wording for the same English source; both are intentional."
+    },
+    {
+      "key": "msg.wui.proppage.encryption.gbxEncryption",
+      "rule": "same-source",
+      "reason": "official 17.6.4 uses context-specific wording for the same English source; both are intentional."
+    },
+    {
+      "key": "msg.wui.proppage.encryption.title",
+      "rule": "same-source",
+      "reason": "official 17.6.4 uses context-specific wording for the same English source; both are intentional."
+    },
+    {
+      "key": "msg.wui.dialog.messageLog.extraDetail",
+      "rule": "text-map",
+      "reason": "the runtime flat source map can carry only one target; the catalog entry keeps the context-specific official text."
+    },
+    {
+      "key": "msg.wui.proppage.encryption.title",
+      "rule": "text-map",
+      "reason": "the runtime flat source map can carry only one target; the catalog entry keeps the context-specific official text."
+    },
+    {
+      "key": "msg.wui.proppage.metadata.dateTimeFormat",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "button.guestRHEL",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "button.guestRHEL",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.autoinstall.win_homebasic",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.win_homepremium",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsfx_edu_n",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsfx_n_workstations",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsfx_virtualDesktops",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsfx_workstations",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sbs_found",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sbs_premium",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sbs_std",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sto_std",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_sto_wg",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.autoinstall.winsrv_web",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.componentMgr.componentName.fusion.antivirus.windows",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.componentMgr.componentName.fusion.antivirus.windows",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.darwin",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.darwin",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.netware",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.netware",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.windows",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.guestOSTableVIM.windows",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.amd-piledriver",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.amd-steamroller",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.amd-zen",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.amd-zen",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.intel-broadwell",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.intel-haswell",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.intel-ivybridge",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.intel-merom",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.intel-nehalem",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.intel-penryn",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.intel-sandybridge",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.intel-skylake",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.proppage.cpu.evcmode.intel-westmere",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.url.rvmURLSyntax",
+      "rule": "glossary",
+      "reason": "URL/address syntax or official wording where the glossary term is not applicable."
+    },
+    {
+      "key": "msg.cui.url.vmrcURLSyntax",
+      "rule": "glossary",
+      "reason": "URL/address syntax or official wording where the glossary term is not applicable."
+    },
+    {
+      "key": "msg.cui.url.vmrcURLSyntax",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.cui.url.vmrcURLSyntax",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable.family.darwin",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable.family.darwin",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable.family.netware",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable.family.netware",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable.family.windows",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable.family.windows",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable7.guest.mandrake",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable7.guest.mandrake",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable7.guest.redhat",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable7.guest.redhat",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable7.guest.suse",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable7.guest.suse",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable8.guest.mandriva",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable8.guest.mandriva",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable8.guest.redhat",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable8.guest.redhat",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable8.guest.sjds",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable8.guest.sjds",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.gostable8.guest.suse",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.gostable8.guest.suse",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.intel.hv",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.intel.hv",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.intel.hvhwmmu",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.intel.hvhwmmu",
+      "rule": "identity",
+      "reason": "format string or product/technical name intentionally unchanged."
+    },
+    {
+      "key": "msg.serial.network.gai.addressFormat",
+      "rule": "glossary",
+      "reason": "URL/address syntax or official wording where the glossary term is not applicable."
+    },
+    {
+      "key": "msg.vmappsdkWin32.workspace.esxCheckbox",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.vmui.wsProFmt",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.wui.proppage.general.rdoMac",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.wui.proppage.general.rdoNetWare",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
+    },
+    {
+      "key": "msg.wui.proppage.general.rdoWindows",
+      "rule": "untranslated",
+      "reason": "product/technical name intentionally kept in English."
     }
   ]
 }

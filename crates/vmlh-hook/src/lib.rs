@@ -27,6 +27,7 @@ mod font_util;
 mod gdi_text;
 mod layout;
 mod locale_hook;
+mod menu;
 mod resource;
 mod text_bridge;
 
@@ -79,6 +80,8 @@ struct SidecarConfig {
     locale: String,
     catalog: String,
     #[serde(default)]
+    install_dir: String,
+    #[serde(default)]
     pack_dir: String,
     #[serde(default)]
     log_dir: String,
@@ -103,6 +106,7 @@ fn config_from_environment() -> Option<(HookConfig, String)> {
     let config = HookConfig {
         locale: std::env::var("VMLH_LOCALE").unwrap_or_default(),
         catalog: catalog.display().to_string(),
+        install_dir: std::env::var("VMLH_INSTALL_DIR").unwrap_or_default(),
         pack_dir: std::env::var("VMLH_PACK_DIR").unwrap_or_default(),
         force_catalog: std::env::var("VMLH_FORCE_CATALOG").ok().as_deref() != Some("0"),
         resources,
@@ -143,6 +147,7 @@ unsafe fn config_from_sidecar(module: HMODULE) -> Option<(HookConfig, String)> {
     let config = HookConfig {
         locale: parsed.locale,
         catalog: catalog.display().to_string(),
+        install_dir: parsed.install_dir,
         pack_dir: parsed.pack_dir,
         force_catalog: true,
         resources,
@@ -175,7 +180,7 @@ unsafe fn initialize(module: HMODULE) {
     };
     let _ = LOG_DIRECTORY.set(log_directory);
     let _ = CONFIG.set(config);
-    text_bridge::load_default(module);
+    let ui_profile = is_ui_process(current_process_name());
 
     let mut installed = 0usize;
     for dll in ["kernelbase.dll", "kernel32.dll"] {
@@ -208,14 +213,26 @@ unsafe fn initialize(module: HMODULE) {
     }
     let file_hooks = installed;
     let hook_path = module_path(module);
-    let text_hooks = gdi_text::install();
-    let bridge_hooks = text_bridge::install();
-    let dialog_hooks = dialogs::install();
-    let control_hooks = controls::install();
-    let font_fallbacks = font_fallback::install(module);
-    let font_substitutions = font_substitute::install();
-    let resource_hooks = resource::install();
-    let locale_hooks = locale_hook::install();
+    let mut text_hooks = 0usize;
+    let mut bridge_hooks = 0usize;
+    let mut dialog_hooks = 0usize;
+    let mut control_hooks = 0usize;
+    let mut font_fallbacks = 0usize;
+    let mut font_substitutions = 0usize;
+    let mut resource_hooks = 0usize;
+    let mut locale_hooks = 0usize;
+    if ui_profile {
+        text_bridge::load_default(module);
+        text_hooks = gdi_text::install();
+        bridge_hooks = text_bridge::install();
+        dialog_hooks = dialogs::install();
+        control_hooks = controls::install();
+        font_fallbacks = font_fallback::install(module);
+        font_substitutions = font_substitute::install();
+        resource_hooks = resource::install();
+        locale_hooks = locale_hook::install();
+        text_hooks += menu::install();
+    }
     let child_hook = child::install(&hook_path) as usize;
     installed += text_hooks
         + bridge_hooks
@@ -235,7 +252,8 @@ unsafe fn initialize(module: HMODULE) {
         return;
     }
     log(&format!(
-        "hook_install_ok installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} dialog={dialog_hooks} controls={control_hooks} fontfallback={font_fallbacks} fontsubst={font_substitutions} resource={resource_hooks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
+        "hook_install_ok profile={} installed={installed} file={file_hooks} text={text_hooks} bridge={bridge_hooks} dialog={dialog_hooks} controls={control_hooks} fontfallback={font_fallbacks} fontsubst={font_substitutions} resource={resource_hooks} localehook={locale_hooks} child={child_hook} locale={} catalog={}",
+        if ui_profile { "ui" } else { "file" },
         CONFIG
             .get()
             .map(|config| config.locale.as_str())
@@ -386,15 +404,25 @@ unsafe fn current_process_name() -> &'static str {
     })
 }
 
+fn is_ui_process(name: &str) -> bool {
+    [
+        "vmware.exe",
+        "vmnetcfg.exe",
+        "vmware-tray.exe",
+        "vmware-kvm.exe",
+        "vmware-remotemks.exe",
+    ]
+    .iter()
+    .any(|candidate| name.eq_ignore_ascii_case(candidate))
+}
+
 unsafe fn redirect_target(path: *const u16) -> Option<String> {
     let config = CONFIG.get()?;
     let text = wide_string(path);
     let decision = plan_redirect(&text, config)?;
     if let Redirect::Catalog = &decision {
         let file = text.rsplit(['\\', '/']).next().unwrap_or_default();
-        if !file.eq_ignore_ascii_case("vmware.vmsg")
-            && !current_process_name().eq_ignore_ascii_case("vmnetcfg.exe")
-        {
+        if !file.eq_ignore_ascii_case("vmware.vmsg") && !is_ui_process(current_process_name()) {
             let key = format!("{}|{}", current_process_name(), file);
             let denied = DENIED_CATALOGS.get_or_init(|| Mutex::new(HashSet::new()));
             if let Ok(mut denied) = denied.lock() {

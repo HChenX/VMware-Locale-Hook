@@ -67,6 +67,7 @@ struct LaunchOptions {
 struct HookSidecar {
     locale: String,
     catalog: String,
+    install_dir: String,
     pack_dir: String,
     log_dir: String,
     resources: BTreeMap<String, String>,
@@ -213,7 +214,7 @@ fn launch(options: LaunchOptions) -> Result<i32> {
     };
 
     let hook_dll = find_hook_dll()?;
-    write_sidecars(&hook_dll, &prepared)?;
+    write_sidecars(&hook_dll, &prepared, &install_dir)?;
     log_event(&format!(
         "launch locale={} catalog={} version={}",
         prepared.locale,
@@ -346,10 +347,11 @@ fn find_hook_dll() -> Result<PathBuf> {
         .with_context(|| format!("hook DLL not found in {}", directory.display()))
 }
 
-fn write_sidecars(hook_dll: &Path, prepared: &PreparedCatalog) -> Result<()> {
+fn write_sidecars(hook_dll: &Path, prepared: &PreparedCatalog, install_dir: &Path) -> Result<()> {
     let sidecar = HookSidecar {
         locale: prepared.locale.clone(),
         catalog: prepared.catalog.display().to_string(),
+        install_dir: install_dir.display().to_string(),
         pack_dir: prepared
             .resources
             .values()

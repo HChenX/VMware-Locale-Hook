@@ -14,8 +14,10 @@ VMware 的数字签名与升级。
 - 中文字形修复：为旧版 Win32/XUI 控件替换 CJK 字体，并替换忽略 `WM_SETFONT` 的旧控件所用的
   `System`/stock 字体，避免方框字。
 - 布局修复：翻译后按实际字体测量控件，扩展宽度、长静态文本自动换行并增高，减少截断。
-- 翻译审校：提供 `scripts/audit.py` 检查占位符、品牌词、术语、同源多译、长度等，当前 zh_CN/zh_TW
-  均为 0 error / 0 warning。
+- 官方译文：简体中文优先导入 VMware Workstation 17.6.4 官方 `vmware.vmsg` 与官方
+  `vmui-zh_CN.dll` / `vmappsdk-zh_CN.dll` 资源中的译文；官方缺失的 key 人工翻译，禁止机器翻译。
+- 翻译审校：提供 `scripts/audit.py` 检查占位符、品牌词、术语、同源多译、长度等，zh_CN 为
+  0 error / 0 warning。
 - 任意语言：语言包与代码分离，支持叠加、优先级和回退。
 - 无感启动：安装后双击桌面快捷方式即可，不带控制台窗口，也无需手动传参数。
 - 自动定位：从注册表读取 VMware 安装路径与版本，不依赖固定安装目录。
@@ -54,8 +56,8 @@ scripts/           构建、安装、冒烟测试、资源本地化与翻译辅�
 docs/              架构、兼容性与翻译说明
 ```
 
-`text-map.json` 是旧版界面文本桥使用的“英文原文 -> 中文”映射；语言包不再包含任何
-VMware 派生的 `vmui-*.dll` / `vmappsdk-*.dll`。
+`text-map.json` 是旧版界面文本桥使用的“英文原文 -> 中文”映射；运行时按源文本匹配，
+资源 ID 与 hash key 只在构建期用于定位/追溯。语言包不包含任何 VMware 派生 DLL。
 
 ## 构建
 
@@ -156,14 +158,16 @@ packs/<locale>/
 
 未出现在语言包中的 key 会自动回退到 VMware 内联英文；`status` 为 `todo` 或 `rejected` 的条目不参与构建。
 条目的 `channel` 为 `catalog`（进入 vmsg）或 `ui`（只进入运行时文本桥，不进入 vmsg）。
-内置语言包由术语表约束的机器翻译生成，欢迎人工审校并通过 `status: reviewed` 标记。
+zh_CN 由官方 17.6.4 译文（`status: imported-official`）和官方缺失条目的人工翻译
+（`status: reviewed`）组成；不再使用机器翻译。zh_TW 由官方 zh_CN 经 OpenCC 派生
+（`status: converted-official`），不冒充人工审校。
 
 生成/补全语言包：
 
 ```powershell
 vmlh extract --out reference.json
-python scripts/translate.py --reference reference.json --locale zh_CN \
-    --out packs/zh_CN/strings --cache build/mt-cache-zh_CN.json
+python scripts/import_official.py --official "<官方目录>\vmware.vmsg" --reference reference.json --pack packs/zh_CN --out build/official-import
+python scripts/build_text_map.py --pack packs/zh_CN --out packs/zh_CN/text-map.json --overrides packs/zh_CN/text-map-overrides.json
 ```
 
 翻译脚本会保护格式参数、`|HH` 转义、制表符和快捷键标记，并应用术语表；产生的是可用的初始译文，
@@ -192,17 +196,19 @@ vmlh-hook-harness "<path>/messages/zh_CN/vmware.vmsg"
 - 对话框模板文本在激活后由 Hook 翻译（Static/Button/SysLink），不修改任何 VMware DLL；
 - 字体回退与 stock 字体替换：覆盖忽略 `WM_SETFONT` 的旧控件。
 
-英文 UI 资源由 `scripts/extract_ui.py` 从 `windres` 转储提取，缺失文案通过
-`scripts/add_ui_translations.py` 或翻译管线补入 `channel: "ui"` 条目。普通构建/安装无需 MinGW 或
-任何 VMware 派生 DLL。
+英文 UI 资源由 `scripts/extract_official_resources.py` 在构建期从官方 vmui/vmappsdk 与当前
+vmware.exe/vmapputil.dll 配对提取；官方缺失的 UI 文本写入人工维护的 `ui-resources.jsonl`。
+普通构建/安装无需 MinGW 或任何 VMware 派生 DLL。
 
 ## 已知限制
 
 - 只支持 64 位 Windows 与 64 位 VMware Workstation。
 - 语言在 VMware 启动时加载，切换语言需要重启 VMware。
 - 极少数完全硬编码且未命中映射表的文本仍会保留原文。
-- 旧版 XUI 控件的宽度按原文设计；本版本已加入宽度/换行修复，但极长的固定布局文本仍可能通过
-  缩短译文规避。
+- 主窗口的 XUI 自定义标签条由 VMware 自绘，个别窄标签仍可能被 XUI 自身省略；
+  Win32 对话框与标准控件由布局引擎处理。
+- 旧版 XUI 控件的宽度由 VMware 自绘；本版本已加入标准控件/对话框的测量重排，但不修改
+  VMware 自绘控件的内部布局。
 - VMware 26.0.1 自身在“配置加密”页空密码点下一步会崩溃，未注入 Hook 的英文原版同样复现，
   不属于本工具引入的问题（证据见 docs/compatibility.md）。
 - 运行目录应位于正常用户可写、非低完整性标签的位置；低完整性目录会导致 VMware 自身日志初始化失败。

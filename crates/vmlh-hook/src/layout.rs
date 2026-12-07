@@ -1,19 +1,25 @@
-//! Layout repair for fixed-width legacy controls.
+//! Layout repair for translated legacy controls.
 //!
-//! Text written through resource strings or dialog templates arrives without
-//! any layout pass.  We measure the translated text with the actual CJK font
-//! and expand the control inside its parent.  Nothing is resized from inside a
-//! hook callback: callers arm a one-shot timer so the dialog has finished its
-//! own initialisation first.
+//! The rule is simple: translation must never reuse the English geometry, and
+//! the draw hooks must never mutate a caller's RECT.  This module measures the
+//! translated text with the font that will actually paint it, expands the
+//! control in the direction required by its alignment, and moves following
+//! siblings so controls do not overlap.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use crate::font_util::contains_cjk;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    DrawTextW, GetDC, GetTextExtentPoint32W, MapWindowPoints, ReleaseDC, SelectObject,
+    CreateCompatibleDC, DeleteDC, DrawTextW, GetStockObject, GetTextExtentPoint32W, SelectObject,
+    DEFAULT_GUI_FONT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetClientRect, GetParent, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, KillTimer, SendMessageW, SetTimer, SetWindowLongW, SetWindowPos, GWL_STYLE,
+    GetClassNameW, GetClientRect, GetParent, GetWindow,
+    GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    IsWindowVisible, KillTimer, SendMessageW, SetTimer, SetWindowLongW,
+    SetWindowPos, SystemParametersInfoW, GWL_STYLE, GW_CHILD, GW_HWNDNEXT, SPI_GETWORKAREA,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, WM_GETFONT,
 };
 
@@ -21,11 +27,10 @@ const TIMER_ID: usize = 0x4C48;
 const TIMER_DELAY_MS: u32 = 80;
 
 const BS_TYPEMASK: i32 = 0xF;
-const SS_TYPEMASK: i32 = 0x1F;
-const SS_SIMPLE: i32 = 0x0B;
-const DT_CALCRECT: u32 = 0x400;
-const DT_WORDBREAK: u32 = 0x10;
 const BS_GROUPBOX: i32 = 0x7;
+const BS_OWNERDRAW: i32 = 0xB;
+const BS_BITMAP: i32 = 0xC;
+const BS_ICON: i32 = 0xD;
 const BS_RADIOBUTTON: i32 = 0x4;
 const BS_AUTORADIOBUTTON: i32 = 0x9;
 const BS_CHECKBOX: i32 = 0x2;
@@ -33,8 +38,52 @@ const BS_AUTOCHECKBOX: i32 = 0x3;
 const BS_3STATE: i32 = 0x5;
 const BS_AUTO3STATE: i32 = 0x6;
 
-/// Schedule a deferred, one-shot repair for a dialog.  Re-arming with the same
-/// timer id coalesces page switches and text updates.
+const SS_TYPEMASK: i32 = 0x1F;
+const SS_LEFT: i32 = 0x0;
+const SS_CENTER: i32 = 0x1;
+const SS_RIGHT: i32 = 0x2;
+const SS_SIMPLE: i32 = 0x0B;
+const SS_ICON: i32 = 0x03;
+const SS_OWNERDRAW: i32 = 0x0D;
+const SS_BITMAP: i32 = 0x0E;
+const SS_ENHMETAFILE: i32 = 0x0F;
+
+const DT_CALCRECT: u32 = 0x400;
+const DT_WORDBREAK: u32 = 0x10;
+
+thread_local! {
+    // (baseline, last applied).  If the application changes the geometry after
+    // our pass (XUI relayout, page switch, DPI change), the baseline is
+    // refreshed so the next pass measures against the real current size.
+    static BASELINES: RefCell<HashMap<isize, (RECT, RECT)>> = RefCell::new(HashMap::new());
+    // Non-zero while our own layout pass is calling SetWindowPos.  The
+    // SetWindowPos/ShowWindow hooks must not schedule another pass for changes
+    // we made ourselves, otherwise every geometry change feeds back into a new
+    // timer and the dialog can grow indefinitely.
+    static IN_LAYOUT: Cell<u32> = const { Cell::new(0) };
+    // Hard safety cap: even if a vendor layout keeps reporting overflow, never
+    // expand the same dialog more than this many times.
+    static EXPANSIONS: RefCell<HashMap<isize, u32>> = RefCell::new(HashMap::new());
+}
+
+pub fn in_layout() -> bool {
+    IN_LAYOUT.with(Cell::get) != 0
+}
+
+pub struct LayoutGuard;
+
+impl Drop for LayoutGuard {
+    fn drop(&mut self) {
+        IN_LAYOUT.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+pub fn enter_layout() -> LayoutGuard {
+    IN_LAYOUT.with(|depth| depth.set(depth.get().saturating_add(1)));
+    LayoutGuard
+}
+
+/// Schedule a deferred, one-shot repair for a dialog.
 pub unsafe fn schedule(dialog: HWND) {
     if !dialog.is_null() && !crate::dialogs::in_message_box() {
         SetTimer(dialog, TIMER_ID, TIMER_DELAY_MS, Some(timer_dialog));
@@ -43,25 +92,34 @@ pub unsafe fn schedule(dialog: HWND) {
 
 /// Schedule a deferred repair for one control whose text just changed.
 pub unsafe fn schedule_window(window: HWND) {
-    if !window.is_null() && !crate::dialogs::in_message_box() {
-        SetTimer(window, TIMER_ID, TIMER_DELAY_MS, Some(timer_control));
+    if window.is_null() || crate::dialogs::in_message_box() {
+        return;
     }
+    let parent = GetParent(window);
+    if parent.is_null() {
+        schedule(window);
+    } else {
+        // Coalesce all text changes of a dialog/page into one layout pass.
+        SetTimer(parent, TIMER_ID, TIMER_DELAY_MS, Some(timer_dialog));
+    }
+}
+
+/// Apply translation and geometry once, under the self-trigger guard.  This is
+/// only called from the deferred timer, never from inside ShowWindow/SetWindowPos
+/// painting, to avoid blank pages during wizard/property-sheet transitions.
+pub unsafe fn run_now(dialog: HWND) {
+    if dialog.is_null() || crate::dialogs::in_message_box() {
+        return;
+    }
+    let _guard = enter_layout();
+    crate::font_fallback::apply_dialog(dialog);
+    expand_dialog(dialog);
 }
 
 unsafe extern "system" fn timer_dialog(dialog: HWND, _: u32, _: usize, _: u32) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         KillTimer(dialog, TIMER_ID);
-        // Font fallback plus a per-control width/height repair.  The CBT hook
-        // itself never touches geometry, so comctl32 has finished activation.
-        crate::font_fallback::apply_dialog(dialog);
-    }));
-}
-
-unsafe extern "system" fn timer_control(window: HWND, _: u32, _: usize, _: u32) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        KillTimer(window, TIMER_ID);
-        crate::font_fallback::apply_to_window(window);
-        fit_control(window);
+        run_now(dialog);
     }));
 }
 
@@ -69,19 +127,41 @@ pub unsafe fn fit_control(window: HWND) {
     if window.is_null() || crate::dialogs::in_message_box() {
         return;
     }
-    if windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(window) == 0 {
+    let _guard = enter_layout();
+    if IsWindowVisible(window) == 0 {
         return;
     }
     let mut class_buffer = [0u16; 64];
     let class_length = GetClassNameW(window, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
     let class = String::from_utf16_lossy(&class_buffer[..class_length.max(0) as usize]);
     let lower = class.to_ascii_lowercase();
-    if lower != "static" && lower != "button" && lower != "syslink" && lower != "vmwarestaticlink" {
+    if lower != "static"
+        && lower != "button"
+        && lower != "syslink"
+        && lower != "vmwarestaticlink"
+        && lower != "cnoflickerbutton"
+    {
         return;
     }
     let style = GetWindowLongW(window, GWL_STYLE);
-    if lower == "button" && style & BS_TYPEMASK == BS_GROUPBOX {
-        return;
+    if lower == "button" {
+        let kind = style & BS_TYPEMASK;
+        if matches!(
+            kind,
+            BS_GROUPBOX | BS_OWNERDRAW | BS_BITMAP | BS_ICON
+        ) {
+            return;
+        }
+    }
+    if lower == "static" {
+        let kind = style & SS_TYPEMASK;
+        if matches!(
+            kind,
+            SS_ICON | SS_OWNERDRAW | SS_BITMAP | SS_ENHMETAFILE
+        ) || kind >= 0x10
+        {
+            return;
+        }
     }
     let length = GetWindowTextLengthW(window);
     if length <= 0 || length > 4096 {
@@ -96,51 +176,51 @@ pub unsafe fn fit_control(window: HWND) {
     if !contains_cjk(text) {
         return;
     }
-    let font = SendMessageW(window, WM_GETFONT, 0, 0) as windows_sys::Win32::Graphics::Gdi::HFONT;
-    if font.is_null() {
-        return;
-    }
-    let dc = GetDC(window);
-    if dc.is_null() {
-        return;
-    }
-    let previous = SelectObject(dc, font);
-    let mut size: SIZE = std::mem::zeroed();
-    let measured = GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
-    SelectObject(dc, previous);
-    ReleaseDC(window, dc);
-    if measured == 0 || size.cx <= 0 {
-        return;
-    }
-    let mut current: RECT = std::mem::zeroed();
-    if GetWindowRect(window, &mut current) == 0 {
-        return;
-    }
-    let width = current.right - current.left;
-    let height = current.bottom - current.top;
-    if width <= 0 || height <= 0 {
-        return;
-    }
-    let padding = margin_for(&lower, style);
-    let desired = size.cx + padding;
     let parent = GetParent(window);
     if parent.is_null() {
         return;
     }
-    let mut origin = POINT {
-        x: current.left,
-        y: current.top,
-    };
-    MapWindowPoints(std::ptr::null_mut(), parent, &mut origin, 1);
+    // Static controls frequently return 0 for WM_GETFONT and inherit the
+    // parent's font.  Measure with that font instead of skipping the control.
+    let mut font =
+        SendMessageW(window, WM_GETFONT, 0, 0) as windows_sys::Win32::Graphics::Gdi::HFONT;
+    if font.is_null() {
+        font = SendMessageW(parent, WM_GETFONT, 0, 0)
+            as windows_sys::Win32::Graphics::Gdi::HFONT;
+    }
+    if font.is_null() {
+        font = GetStockObject(DEFAULT_GUI_FONT) as windows_sys::Win32::Graphics::Gdi::HFONT;
+    }
     let mut client: RECT = std::mem::zeroed();
     if GetClientRect(parent, &mut client) == 0 {
         return;
     }
-    let available = (client.right - origin.x - 8).max(0);
+    let current = window_rect_in_parent(window, parent);
+    if current.right <= current.left || current.bottom <= current.top {
+        return;
+    }
+    // XUI tab buttons can be resized by the host after our pass; always use
+    // their real current rect so a late shrink is repaired by the retry pass.
+    let baseline = if lower == "cnoflickerbutton" {
+        current
+    } else {
+        baseline_for(window, current)
+    };
+    let width = baseline.right - baseline.left;
+    let height = baseline.bottom - baseline.top;
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let padding = margin_for(&lower, style);
+    let measured = measure_text(window, font, text);
+    if measured <= 0 {
+        return;
+    }
+    let desired = measured.saturating_add(padding);
+    let available = (client.right - baseline.left - 8).max(0);
 
-    // VMwareStaticLink wraps text internally but keeps the dialog-template
-    // height, so a translated paragraph is clipped vertically.  Grow the
-    // control to the wrapped height at its existing width.
+    // VMwareStaticLink wraps internally but keeps the template height. Grow it
+    // vertically and push the following rows down.
     if lower == "vmwarestaticlink" && width > 40 {
         let target_width = if available > 40 {
             width.min(available)
@@ -152,91 +232,248 @@ pub unsafe fn fit_control(window: HWND) {
                 SetWindowPos(
                     window,
                     std::ptr::null_mut(),
-                    0,
-                    0,
+                    baseline.left,
+                    baseline.top,
                     target_width,
                     wrapped,
-                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
                 );
+                record_applied(
+                    window,
+                    RECT {
+                        left: baseline.left,
+                        top: baseline.top,
+                        right: baseline.left + target_width,
+                        bottom: baseline.top + wrapped,
+                    },
+                );
+                shift_below(window, baseline.bottom, wrapped - height);
                 return;
             }
         }
     }
 
-    // Static labels are the main source of clipped translations: they either
-    // use SS_SIMPLE (never wraps) or are wider than the page.  Switch them to
-    // SS_LEFT and grow vertically whenever wrapping is needed.
-    if lower == "static" && available > 40 && (desired > available + 4 || width > available + 4) {
-        let target_width = available.min(width.max(desired));
+    // Long static paragraphs: wrap inside the available width, grow height and
+    // push following rows down. Do not clip the translation.
+    if lower == "static" && available > 40 && desired > available + 4 {
+        let target_width = available.min(desired.max(width));
         if let Some(wrapped) = wrapped_height(window, font, text, target_width) {
             let new_height = wrapped.max(height);
-            if (style & SS_TYPEMASK) == SS_SIMPLE
-                || new_height > height + 2
-                || target_width < width - 4
-            {
-                SetWindowLongW(window, GWL_STYLE, style & !SS_TYPEMASK);
-                SetWindowPos(
-                    window,
-                    std::ptr::null_mut(),
-                    0,
-                    0,
-                    target_width,
-                    new_height,
-                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-                return;
+            let kind = style & SS_TYPEMASK;
+            if kind == SS_SIMPLE {
+                SetWindowLongW(window, GWL_STYLE, style & !SS_TYPEMASK | SS_LEFT);
             }
-        }
-    }
-
-    if desired <= width + 4 {
-        return;
-    }
-    // Right-aligned controls (wizard/button rows) must grow to the left.
-    let right_gap = client.right - (origin.x + width);
-    let left_limit = origin.x + width - 4;
-    if (0..16).contains(&right_gap) && left_limit > width + 4 {
-        let target = desired.min(left_limit).max(width + 4);
-        if target > width + 4 {
-            let new_x = origin.x + width - target;
+            let mut x = baseline.left;
+            if kind == SS_RIGHT {
+                x = baseline.right - target_width;
+            } else if kind == SS_CENTER {
+                x = baseline.left - (target_width - width) / 2;
+            }
+            x = x.max(4).min((client.right - target_width - 4).max(4));
             SetWindowPos(
                 window,
                 std::ptr::null_mut(),
-                new_x,
-                origin.y,
-                target,
-                height,
+                x,
+                baseline.top,
+                target_width,
+                new_height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
+            record_applied(
+                window,
+                RECT {
+                    left: x,
+                    top: baseline.top,
+                    right: x + target_width,
+                    bottom: baseline.top + new_height,
+                },
+            );
+            if new_height > height + 2 {
+                shift_below(window, baseline.bottom, new_height - height);
+            }
+            return;
         }
+    }
+
+    if desired <= width + 2 {
         return;
     }
-    if available <= width + 4 {
+
+    // Buttons in a right-aligned button row must grow to the left; clamping
+    // them at the client edge clips their caption.
+    if lower == "button" && baseline.right >= client.right - 48 {
+        let target_width = desired.max(width + 4);
+        let x = (baseline.right - target_width).max(4);
+        let target_width = (baseline.right - x).max(width + 4);
+        SetWindowPos(
+            window,
+            std::ptr::null_mut(),
+            x,
+            baseline.top,
+            target_width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        record_applied(
+            window,
+            RECT {
+                left: x,
+                top: baseline.top,
+                right: x + target_width,
+                bottom: baseline.top + height,
+            },
+        );
         return;
     }
-    let target = desired.min(available).max(width + 4);
+
+    let kind = style & SS_TYPEMASK;
+    let mut x = baseline.left;
+    if lower == "static" && kind == SS_RIGHT {
+        x = baseline.right - desired;
+        if x < 4 {
+            x = 4;
+        }
+    } else if lower == "static" && kind == SS_CENTER {
+        x = baseline.left - (desired - width) / 2;
+        if x < 4 {
+            x = 4;
+        }
+    }
+    let mut target_width = desired;
+    if x + target_width > client.right - 4 {
+        let limit = (client.right - 4 - x).max(width + 4);
+        target_width = limit.min(target_width);
+    }
+    if target_width <= width + 2 {
+        return;
+    }
     SetWindowPos(
         window,
         std::ptr::null_mut(),
-        0,
-        0,
-        target,
+        x,
+        baseline.top,
+        target_width,
         height,
-        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        SWP_NOZORDER | SWP_NOACTIVATE,
     );
+    record_applied(
+        window,
+        RECT {
+            left: x,
+            top: baseline.top,
+            right: x + target_width,
+            bottom: baseline.top + height,
+        },
+    );
+    if lower != "static" || kind == SS_LEFT {
+        shift_following(window, baseline.right, target_width - width);
+    }
+}
+
+unsafe fn baseline_for(window: HWND, current: RECT) -> RECT {
+    BASELINES.with(|map| {
+        let mut map = map.borrow_mut();
+        let state = map
+            .entry(window as isize)
+            .or_insert((current, current));
+        let changed = (state.1.left - current.left).abs() > 1
+            || (state.1.top - current.top).abs() > 1
+            || (state.1.right - current.right).abs() > 1
+            || (state.1.bottom - current.bottom).abs() > 1;
+        if changed {
+            state.0 = current;
+            state.1 = current;
+        }
+        state.0
+    })
+}
+
+unsafe fn record_applied(window: HWND, rect: RECT) {
+    BASELINES.with(|map| {
+        if let Some(state) = map.borrow_mut().get_mut(&(window as isize)) {
+            // Treat our applied geometry as the new baseline.  Otherwise every
+            // deferred pass would re-apply the same growth and push rows down
+            // indefinitely.
+            state.0 = rect;
+            state.1 = rect;
+        }
+    });
+}
+
+unsafe fn window_rect_in_parent(window: HWND, parent: HWND) -> RECT {
+    let mut rect: RECT = std::mem::zeroed();
+    if GetWindowRect(window, &mut rect) == 0 {
+        return rect;
+    }
+    let mut points = [
+        POINT {
+            x: rect.left,
+            y: rect.top,
+        },
+        POINT {
+            x: rect.right,
+            y: rect.bottom,
+        },
+    ];
+    windows_sys::Win32::Graphics::Gdi::MapWindowPoints(
+        std::ptr::null_mut(),
+        parent,
+        points.as_mut_ptr(),
+        2,
+    );
+    RECT {
+        left: points[0].x,
+        top: points[0].y,
+        right: points[1].x,
+        bottom: points[1].y,
+    }
+}
+
+unsafe fn measure_text(
+    _window: HWND,
+    font: windows_sys::Win32::Graphics::Gdi::HFONT,
+    text: &[u16],
+) -> i32 {
+    // A window DC can carry a world transform left by a custom control's
+    // painting code, which makes GetTextExtentPoint32W report absurdly small
+    // widths (and causes clipped buttons).  Measure on a fresh memory DC.
+    let dc = CreateCompatibleDC(std::ptr::null_mut());
+    if dc.is_null() {
+        return 0;
+    }
+    let previous = if font.is_null() {
+        std::ptr::null_mut()
+    } else {
+        SelectObject(dc, font)
+    };
+    let mut size: SIZE = std::mem::zeroed();
+    let measured = GetTextExtentPoint32W(dc, text.as_ptr(), text.len() as i32, &mut size);
+    if !previous.is_null() {
+        SelectObject(dc, previous);
+    }
+    DeleteDC(dc);
+    if measured == 0 {
+        0
+    } else {
+        size.cx
+    }
 }
 
 unsafe fn wrapped_height(
-    window: HWND,
+    _window: HWND,
     font: windows_sys::Win32::Graphics::Gdi::HFONT,
     text: &[u16],
     width: i32,
 ) -> Option<i32> {
-    let dc = GetDC(window);
+    let dc = CreateCompatibleDC(std::ptr::null_mut());
     if dc.is_null() {
         return None;
     }
-    let previous = SelectObject(dc, font);
+    let previous = if font.is_null() {
+        std::ptr::null_mut()
+    } else {
+        SelectObject(dc, font)
+    };
     let mut rect = RECT {
         left: 0,
         top: 0,
@@ -244,12 +481,208 @@ unsafe fn wrapped_height(
         bottom: 0,
     };
     let height = DrawTextW(dc, text.as_ptr(), -1, &mut rect, DT_CALCRECT | DT_WORDBREAK);
-    SelectObject(dc, previous);
-    ReleaseDC(window, dc);
+    if !previous.is_null() {
+        SelectObject(dc, previous);
+    }
+    DeleteDC(dc);
     if height > 0 {
         Some(height + 4)
     } else {
         None
+    }
+}
+
+/// Shift visible siblings that start at or after the old right edge.
+unsafe fn shift_following(window: HWND, old_right: i32, delta: i32) {
+    if delta <= 0 {
+        return;
+    }
+    let parent = GetParent(window);
+    if parent.is_null() {
+        return;
+    }
+    let mut sibling = GetWindow(parent, GW_CHILD);
+    while !sibling.is_null() {
+        if sibling != window && IsWindowVisible(sibling) != 0 {
+            let rect = window_rect_in_parent(sibling, parent);
+            let same_row = rect.top < (baseline_bottom(window) + 2)
+                && rect.bottom > (baseline_top(window) - 2);
+            if same_row && rect.left >= old_right - 4 {
+                let mut current: RECT = std::mem::zeroed();
+                if GetWindowRect(sibling, &mut current) != 0 {
+                    let width = current.right - current.left;
+                    let height = current.bottom - current.top;
+                    SetWindowPos(
+                        sibling,
+                        std::ptr::null_mut(),
+                        rect.left + delta,
+                        rect.top,
+                        width,
+                        height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    record_applied(
+                        sibling,
+                        RECT {
+                            left: rect.left + delta,
+                            top: rect.top,
+                            right: rect.left + delta + width,
+                            bottom: rect.top + height,
+                        },
+                    );
+                }
+            }
+        }
+        sibling = GetWindow(sibling, GW_HWNDNEXT);
+    }
+}
+
+unsafe fn shift_below(window: HWND, old_bottom: i32, delta: i32) {
+    if delta <= 0 {
+        return;
+    }
+    let parent = GetParent(window);
+    if parent.is_null() {
+        return;
+    }
+    let mut sibling = GetWindow(parent, GW_CHILD);
+    while !sibling.is_null() {
+        if sibling != window && IsWindowVisible(sibling) != 0 {
+            let rect = window_rect_in_parent(sibling, parent);
+            if rect.top >= old_bottom - 2 {
+                let mut current: RECT = std::mem::zeroed();
+                if GetWindowRect(sibling, &mut current) != 0 {
+                    let width = current.right - current.left;
+                    let height = current.bottom - current.top;
+                    SetWindowPos(
+                        sibling,
+                        std::ptr::null_mut(),
+                        rect.left,
+                        rect.top + delta,
+                        width,
+                        height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    record_applied(
+                        sibling,
+                        RECT {
+                            left: rect.left,
+                            top: rect.top + delta,
+                            right: rect.left + width,
+                            bottom: rect.top + delta + height,
+                        },
+                    );
+                }
+            }
+        }
+        sibling = GetWindow(sibling, GW_HWNDNEXT);
+    }
+}
+
+unsafe fn baseline_top(window: HWND) -> i32 {
+    BASELINES.with(|map| {
+        map.borrow()
+            .get(&(window as isize))
+            .map(|state| state.0.top)
+            .unwrap_or(0)
+    })
+}
+
+unsafe fn baseline_bottom(window: HWND) -> i32 {
+    BASELINES.with(|map| {
+        map.borrow()
+            .get(&(window as isize))
+            .map(|state| state.0.bottom)
+            .unwrap_or(0)
+    })
+}
+
+pub unsafe fn expand_dialog(dialog: HWND) {
+    if dialog.is_null() || crate::dialogs::in_message_box() {
+        return;
+    }
+    let mut class_buffer = [0u16; 64];
+    let length = GetClassNameW(dialog, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+    let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize]);
+    if !class.eq_ignore_ascii_case("#32770") {
+        return;
+    }
+    let mut client: RECT = std::mem::zeroed();
+    if GetClientRect(dialog, &mut client) == 0 {
+        return;
+    }
+    // Only real overflow may grow the dialog.  Right/bottom-anchored controls
+    // often sit a few pixels past the client edge (window border, scrollbar,
+    // duplicate hidden buttons).  Growing for that small difference makes the
+    // host move the anchored controls further right, which feeds the next pass
+    // and produces an ever-growing dialog.  Ignore sub-threshold overflow.
+    // 64px covers window-border/scrollbar/duplicate-button offsets that are
+    // routinely present on right/bottom-anchored controls.  A real translated
+    // paragraph that needs room overflows by much more and is still expanded.
+    const OVERFLOW_TOLERANCE: i32 = 64;
+    let mut overflow_right = 0;
+    let mut overflow_bottom = 0;
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let rect = window_rect_in_parent(child, dialog);
+            if rect.right > client.right + OVERFLOW_TOLERANCE {
+                overflow_right = overflow_right.max(rect.right - client.right + 8);
+            }
+            if rect.bottom > client.bottom + OVERFLOW_TOLERANCE {
+                overflow_bottom = overflow_bottom.max(rect.bottom - client.bottom + 8);
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    let mut window: RECT = std::mem::zeroed();
+    if GetWindowRect(dialog, &mut window) == 0 {
+        return;
+    }
+    let mut work: RECT = std::mem::zeroed();
+    let has_work = SystemParametersInfoW(
+        SPI_GETWORKAREA,
+        0,
+        &mut work as *mut RECT as *mut _,
+        0,
+    ) != 0;
+    let max_width = if has_work {
+        (work.right - work.left).saturating_sub(24)
+    } else {
+        i32::MAX
+    };
+    let max_height = if has_work {
+        (work.bottom - work.top).saturating_sub(24)
+    } else {
+        i32::MAX
+    };
+    let current_width = window.right - window.left;
+    let current_height = window.bottom - window.top;
+    let target_width = (current_width + overflow_right).min(max_width);
+    let target_height = (current_height + overflow_bottom).min(max_height);
+    if target_width != current_width || target_height != current_height {
+        let exhausted = EXPANSIONS.with(|map| {
+            let mut map = map.borrow_mut();
+            let count = map.entry(dialog as isize).or_insert(0);
+            if *count >= 3 {
+                true
+            } else {
+                *count += 1;
+                false
+            }
+        });
+        if exhausted {
+            return;
+        }
+        SetWindowPos(
+            dialog,
+            std::ptr::null_mut(),
+            0,
+            0,
+            target_width,
+            target_height,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -264,6 +697,9 @@ fn margin_for(class: &str, style: i32) -> i32 {
     }
     if class == "static" {
         return 6;
+    }
+    if class == "cnoflickerbutton" {
+        return 16;
     }
     8
 }

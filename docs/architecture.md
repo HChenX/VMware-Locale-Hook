@@ -3,7 +3,8 @@
 ## 数据流
 
 ```text
-packs/*/strings/*.jsonl ──check──┐
+官方 17.6.4 zh_CN / vmui / vmappsdk ──import──┐
+packs/*/strings/*.jsonl ──check──┤
 packs/*/vmware.vmsg（可选）       ├─ compose ─► <data>/cache/<version>/<locale>-<sha>.vmsg
 reference.json（extract）         ┘                 └─ <locale>-<sha>.report.json
                                                       │
@@ -23,13 +24,13 @@ vmware.exe ─► CreateFileW(.../messages/<tag>/vmware.vmsg)
 | 模块 | 作用 |
 |---|---|
 | 文件/加载器 Hook | 把 `messages/<locale>/*.vmsg` 重定向到合并后的语言包 |
-| 子进程注入 | 拦截 `CreateProcessW`，向 `vmnetcfg.exe` 注入 Hook 并补充 `--locale` |
+| 子进程注入 | 拦截 `CreateProcessW`，向 VMware 安装目录下的全部后代进程注入 Hook；UI/非 UI 分层，补充 `--locale` |
 | locale Hook | 修正 `vmnetcfg.exe` 的 `Msg_SetLocale` / `Locale_GetUserLanguage` 行为 |
-| GDI 文本 Hook | 绘制 CJK 文本时临时选择 CJK 字体并应用文本桥 |
+| GDI 文本 Hook | 只替换文本；绝不修改调用方 RECT/字号；完整 LOGFONT 选择 CJK 字体 |
 | 字体替换 | 替换 `CreateFontIndirectW` 的拉丁 UI face，并把 `GetStockObject(SYSTEM_FONT/DEFAULT_GUI_FONT)` 映射到 CJK 字体；覆盖忽略 `WM_SETFONT` 的 `VMwareStaticLink` |
-| 文本桥 | 对资源/硬编码界面在 `MessageBoxW`、`SetWindowText`、`DrawText`、`TextOut` 边界替换原文 |
+| 文本桥 | 在 LoadString、CreateWindowEx、SetWindowText、MessageBox、菜单创建和 DrawText 兜底替换；按英文源文本映射 |
 | 消息框守卫 | 在 `MessageBoxW` 模态循环期间禁止字体/布局修改，避免用户回调重入 comctl32 |
-| 延迟布局 | CBT 回调只登记并启动一次性定时器；字体与逐控件宽度/高度修复在激活后执行 |
+| 布局引擎 | 按真实字体测量控件，右对齐标签左扩，超宽换行并下移后续行，对话框限制在 work area；ShowWindow/SetWindowPos/SetWindowText 触发布局 |
 
 ## 启动方式
 

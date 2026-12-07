@@ -64,6 +64,9 @@ struct CheckArgs {
     /// Exit with a non-zero status when warnings are present as well as errors.
     #[arg(long)]
     strict: bool,
+    /// Fail when any non-empty reference key is not translated.
+    #[arg(long)]
+    require_coverage: bool,
     #[arg(long)]
     json: bool,
 }
@@ -192,10 +195,12 @@ fn check(args: CheckArgs) -> Result<()> {
     let reference = load_reference(args.reference.as_deref())?;
     let mut all_errors = 0usize;
     let mut all_warnings = 0usize;
+    let mut all_missing = 0usize;
     for pack in &packs {
         let report = check_pack(pack, &reference);
         all_errors += report.errors.len();
         all_warnings += report.warnings.len();
+        all_missing += report.stats.missing_reference_keys;
         if args.json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
@@ -215,6 +220,9 @@ fn check(args: CheckArgs) -> Result<()> {
     }
     if all_errors > 0 || (args.strict && all_warnings > 0) {
         bail!("check failed: {all_errors} errors, {all_warnings} warnings");
+    }
+    if args.require_coverage && all_missing > 0 {
+        bail!("check failed: {all_missing} reference keys are not translated");
     }
     Ok(())
 }
