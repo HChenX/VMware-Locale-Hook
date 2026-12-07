@@ -17,18 +17,45 @@ var
   ChecksText: String;
   CheckPage: TWizardPage;
   CheckMemo: TNewMemo;
+#if UpdateManifestUrl != ""
   UpdateButton: TNewButton;
+#endif
   UpdateStatusLabel: TNewStaticText;
   RemoveUserData: Boolean;
 
 const
   DRIVE_FIXED = 3;
   SCS_64BIT_BINARY = 6;
+  VMLH_DELETE_ACCESS = $00010000;
+  VMLH_OPEN_EXISTING = 3;
+  VMLH_FILE_ATTRIBUTE_NORMAL = $80;
 
 function GetDriveTypeW(lpRootPathName: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
 function GetBinaryTypeW(lpApplicationName: String; var lpBinaryType: Cardinal): Boolean;
   external 'GetBinaryTypeW@kernel32.dll stdcall';
+function VmlhCreateFileW(lpFileName: String; dwDesiredAccess, dwShareMode: Cardinal;
+  lpSecurityAttributes: Cardinal; dwCreationDisposition, dwFlagsAndAttributes: Cardinal;
+  hTemplateFile: Cardinal): Cardinal; external 'CreateFileW@kernel32.dll stdcall';
+function VmlhCloseHandle(hObject: Cardinal): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function IsFileLocked(const Path: String): Boolean;
+var
+  Handle: Cardinal;
+begin
+  Result := False;
+  if not FileExists(Path) then
+    Exit;
+  // Request delete access with no sharing. A loaded DLL or running EXE returns
+  // INVALID_HANDLE_VALUE, which lets the installer/uninstaller fail early with
+  // a clear message instead of Inno's generic Replace-file dialog.
+  Handle := VmlhCreateFileW(Path, VMLH_DELETE_ACCESS, 0, 0, VMLH_OPEN_EXISTING, VMLH_FILE_ATTRIBUTE_NORMAL, 0);
+  if Handle = $FFFFFFFF then
+    Result := True
+  else
+    VmlhCloseHandle(Handle);
+end;
 
 function TrimSlash(const S: String): String;
 var

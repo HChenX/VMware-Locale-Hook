@@ -83,6 +83,7 @@ Root: HKA; Subkey: "Software\{#MyAppKey}"; ValueType: string; ValueName: "Payloa
 
 [UninstallDelete]
 Type: files; Name: "{app}\install.json"
+Type: files; Name: "{app}\vmlh-hook.json"
 
 [Run]
 Filename: "{app}\vmlh-run.exe"; Description: "{cm:LaunchProgram}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: CanLaunchVmware

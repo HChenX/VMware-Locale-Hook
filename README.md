@@ -92,7 +92,7 @@ installer/         独立 Inno Setup 安装程序（不加入 Cargo workspace）
 - 使用 MSVC stable 构建 release 运行时；
 - 运行 `cargo test -p vmlh-core`；
 - 自动缓存/下载 Inno Setup 6.7.4，构建 `dist/VMLH-Setup-<version>.exe`；
-- 运行安装器解耦检查；
+- 运行安装器解耦检查与文件占用锁回归测试；
 - 把安装包、`SHA256SUMS.txt` 和 `build-info.txt` 上传为 Actions artifact。
 
 在 GitHub Actions 对应运行页面下载 artifact。手动触发时可以填写 `update_base_url` 以生成在线更新清单；普通 push 不生成 `update.txt`。
@@ -105,7 +105,8 @@ installer/         独立 Inno Setup 安装程序（不加入 Cargo workspace）
 - 可选择安装目录；默认仅当前用户，也可选择所有用户；
 - 默认创建桌面和开始菜单快捷方式；
 - 通过“设置 → 应用 → VMware Locale Hook”或开始菜单卸载；
-- 卸载默认保留 `%LOCALAPPDATA%\VMwareLocaleHook` 中的配置、缓存和用户语言包。
+- 卸载默认保留 `%LOCALAPPDATA%\VMwareLocaleHook` 中的配置、缓存和用户语言包；
+- 升级/卸载前请关闭 VMware Workstation，安装器会检查运行时文件占用并提前提示。
 
 开发者从源码构建安装包：
 

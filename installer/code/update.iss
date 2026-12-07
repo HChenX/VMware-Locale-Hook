@@ -122,7 +122,7 @@ begin
 
   Dest := ExpandConstant('{localappdata}\Temp\') + SetupName;
   ForceDirectories(ExtractFileDir(Dest));
-  if not FileCopy(ExpandConstant('{tmp}\') + SetupName, Dest, False) then
+  if not CopyFile(ExpandConstant('{tmp}\') + SetupName, Dest, False) then
   begin
     SetUpdateStatus('无法复制更新程序到临时目录：' + Dest);
     Exit;

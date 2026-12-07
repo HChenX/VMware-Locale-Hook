@@ -134,7 +134,7 @@ stage-payload.ps1 只复制运行时需要的文件：
 - 通过私有注册表键（生产模式）或目标目录 install.json（测试模式/回退）识别现有版本；
 - 更高版本 → 升级；相同版本 → 修复/重新安装；更低版本 → 默认拒绝，/FORCE 允许降级；
 - 生产模式使用 Inno 的 UsePreviousAppDir/UsePreviousTasks/UsePreviousPrivileges 保留目录、快捷方式选择和安装范围；
-- 升级前如果检测到 VMware 正在运行，要求先关闭，不自动结束进程。
+- 升级前如果检测到 VMware 正在运行，要求先关闭，不自动结束进程；安装器还会检查目标运行时文件（vmlh-hook.dll、vmlh-run.exe、vmlh.exe）的删除锁，提前拒绝并给出明确提示。
 
 默认安装目录：
 
@@ -170,6 +170,7 @@ stage-payload.ps1 只复制运行时需要的文件：
 | 目标目录非空且不是现有安装 | 交互式确认；静默模式需要 /FORCE |
 | 目标/临时磁盘空间 | 需要 payload 大小 + 100 MB |
 | 升级/修复时 VMware 运行 | 提示关闭后重试；不自动结束进程 |
+| 升级/卸载时运行时文件被占用 | 检查 vmlh-hook.dll/vmlh-run.exe/vmlh.exe 的删除锁；被占用则退出，不覆盖、不半卸载 |
 | 旧版脚本安装 | 仅提示，不自动删除 |
 | 已知构建期文件 | 安装后清理 packs/*/resources、audit 文件、缓存文件 |
 
@@ -250,10 +251,10 @@ stage-payload.ps1 只复制运行时需要的文件：
 1. 检查 vmware.exe、vmnetcfg.exe、vmware-vmx.exe 是否运行；运行则提示关闭并退出（不自动结束进程）；
 2. Inno 标准卸载确认；
 3. 询问是否同时删除用户配置/日志/缓存/用户语言包，默认保留；静默卸载默认保留，/REMOVEDATA 删除；
-4. 删除安装文件、快捷方式、ARP 和私有注册表键、install.json；
+4. 删除安装文件、快捷方式、ARP 和私有注册表键、install.json 以及运行时生成的 vmlh-hook.json；
 5. 不删除用户自己放入安装目录的文件，不删除 VMware 安装目录。
 
-注意：卸载器不使用 Restart Manager，因此运行中检查由脚本完成。文件被占用时 Inno 会提示部分文件无法删除；关闭 VMware 后重新运行卸载即可。
+注意：卸载器不使用 Restart Manager，因此运行中检查由脚本完成。卸载前会检查 vmlh-hook.dll/vmlh-run.exe/vmlh.exe 的删除锁；任一文件仍被 VM 或其它进程占用时，卸载器会在删除前退出，不会留下半卸载状态。关闭 VMware（保存虚拟机工作）后重新运行卸载即可。用户数据提示中的路径是展开后的实际本地路径，不是 %LOCALAPPDATA% 字面量。
 
 ## 测试
 
@@ -261,6 +262,7 @@ stage-payload.ps1 只复制运行时需要的文件：
 
     ./installer/tools/test-install.ps1
     ./installer/tools/test-update.ps1
+    ./installer/tools/test-lock.ps1
     ./installer/tools/check-decoupling.ps1
 
 test-install.ps1 会先用 -TestMode 构建隔离版本，然后在 installer/obj/test-runs/<guid> 中执行：
@@ -278,7 +280,7 @@ test-install.ps1 会先用 -TestMode 构建隔离版本，然后在 installer/ob
 - 不触碰生产安装、生产注册表键和真实桌面快捷方式；
 - 测试临时目录放在 installer/obj/test-runs，避免受限环境对 %TEMP% 的重定向限制。
 
-本次开发验证结果：自动测试 0 failures，3 warnings；警告来自当前 Windows 沙箱对安装器进程的注册表/Shell 文件夹写入限制，见下节。
+本次开发验证结果：自动测试 0 failures，3 warnings；警告来自当前 Windows 沙箱对安装器进程的注册表/Shell 文件夹写入限制，见下节。另使用隔离 dummy payload 验证了删除锁：运行中的 vmlh-hook.dll 被占用时安装/卸载会提前拒绝并退出，解除占用后安装/卸载成功；卸载会删除 vmlh-hook.json。
 
 手工验收清单（发布前在普通 Windows 用户会话执行）：
 
@@ -308,6 +310,8 @@ test-install.ps1 会先用 -TestMode 构建隔离版本，然后在 installer/ob
 - 安装日志：使用 /LOG="路径" 重新运行；Inno 默认也会在临时目录生成 Setup Log。
 - 临时目录错误（无法创建 is-*.tmp）：把 %TEMP%/%TMP% 指向普通本地可写目录后重试；受限沙箱建议指向仓库外的普通目录。
 - 注册表/快捷方式访问被拒绝：确认不是在受限/沙箱会话中运行；普通 Windows 用户会话不会有该限制。测试模式可绕过注册表写入。
+- 升级/重装提示 vmlh-hook.dll 正在被占用：关闭 VMware Workstation 和虚拟网络编辑器，确认没有 vmware.exe/VMware 窗口后重试；0.1.1 安装器会在覆盖前检查文件锁，不会弹出 Inno 的覆盖失败对话框。
+- 卸载提示运行时文件被占用：关闭 VMware 后重新运行卸载程序；0.1.1 卸载器在删除前退出，不会留下半卸载目录。若旧版本已经留下 vmlh-hook.dll/vmlh-hook.json，关闭 VMware 后运行 0.1.1 安装程序覆盖安装，再卸载。
 - 安装范围冲突：先在“应用和功能”卸载旧范围，再重新安装。
 - 升级被拒绝：当前安装版本比安装程序新；使用 /FORCE 强制降级，或使用更新版本安装器。
 - 更新检查失败：确认 UpdateManifestUrl 使用 HTTPS/可访问地址、清单字段完整、sha256 与安装包一致。
@@ -325,6 +329,7 @@ test-install.ps1 会先用 -TestMode 构建隔离版本，然后在 installer/ob
 - 缓存并自动准备 Inno Setup 6.7.4；
 - ./installer/tools/build.ps1 构建安装包；
 - ./installer/tools/check-decoupling.ps1；
+- ./installer/tools/test-lock.ps1 锁冲突回归测试；
 - 上传 artifact。
 
 Artifact 名称为 VMLH-Setup-<version>，包含：

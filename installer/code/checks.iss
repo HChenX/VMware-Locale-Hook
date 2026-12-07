@@ -518,6 +518,17 @@ begin
     Exit;
   end;
 
+  if IsFileLocked(AddBackslash(WizardDirValue) + 'vmlh-hook.dll') or
+     IsFileLocked(AddBackslash(WizardDirValue) + 'vmlh-run.exe') or
+     IsFileLocked(AddBackslash(WizardDirValue) + 'vmlh.exe') then
+  begin
+    Log('PrepareToInstall: target runtime file is locked by another process.');
+    Result := '目标目录中的运行时文件正在被 VMware Workstation 或其他程序使用：' + #13#10 +
+      AddBackslash(WizardDirValue) + 'vmlh-hook.dll' + #13#10 + #13#10 +
+      '请关闭 VMware Workstation（保存虚拟机工作），确认 vmlh-hook.dll 不再被占用后重试。';
+    Exit;
+  end;
+
   if (ExistingVersion <> '') or FileExists(AddBackslash(WizardDirValue) + 'vmlh-run.exe') then
   begin
     Log('PrepareToInstall: existing=' + ExistingVersion + ' vmwareRunning=' + BoolText(IsVmwareRunning));

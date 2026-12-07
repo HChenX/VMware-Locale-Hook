@@ -78,6 +78,10 @@ jobs:
         shell: pwsh
         run: ./installer/tools/check-decoupling.ps1
 
+      - name: Test installer lock handling
+        shell: pwsh
+        run: ./installer/tools/test-lock.ps1
+
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
