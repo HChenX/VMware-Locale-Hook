@@ -6,11 +6,8 @@ $ErrorActionPreference = 'Stop'
 $toolsDir = $PSScriptRoot
 $installerDir = Split-Path -Parent $toolsDir
 $repoRoot = Split-Path -Parent $installerDir
-$iscc = Join-Path $installerDir '.tools\InnoSetup6\ISCC.exe'
-if (-not (Test-Path $iscc)) {
-    & (Join-Path $toolsDir 'bootstrap.ps1') | Out-Null
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $iscc)) { throw 'Inno Setup compiler not available.' }
-}
+$iscc = (& (Join-Path $toolsDir 'bootstrap.ps1') | Select-Object -Last 1)
+if (-not $iscc -or -not (Test-Path $iscc)) { throw 'Inno Setup compiler not available.' }
 
 $testRoot = Join-Path $installerDir 'obj\lock-test'
 $payload = Join-Path $testRoot 'payload'
