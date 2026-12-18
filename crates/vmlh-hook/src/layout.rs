@@ -119,6 +119,7 @@ pub unsafe fn run_now(dialog: HWND) {
     align_dropdown_groups(dialog);
     align_right_button_columns(dialog);
     normalize_dropdown_button_gaps(dialog);
+    align_spinner_headers(dialog);
     // A resized Static/Button can leave glyph pixels behind in the area the
     // control no longer covers.  Invalidate the whole dialog once at the end of
     // the deferred pass so those stale pixels are erased without a synchronous
@@ -1093,6 +1094,208 @@ unsafe fn normalize_dropdown_button_gaps(dialog: HWND) {
     }
 }
 
+fn spinner_header_target(header: RECT, columns: &[RECT]) -> Option<i32> {
+    let header_width = header.right - header.left;
+    if header_width <= 0 || columns.len() < 2 {
+        return None;
+    }
+    columns
+        .iter()
+        .map(|column| {
+            let overlap = header.right.min(column.right) - header.left.max(column.left);
+            (column, overlap)
+        })
+        .filter(|(_, overlap)| *overlap * 2 > header_width)
+        .max_by_key(|(_, overlap)| *overlap)
+        .map(|(column, _)| column.left)
+}
+
+/// Align a row of short column headers above a multi-column spinner grid.
+/// The DHCP lease-time "Days / Hours / Minutes" headers belong to the combined
+/// Edit + UpDown columns below; translated labels or resized dialog units can
+/// leave them horizontally off by more than 10px.
+unsafe fn align_spinner_headers(dialog: HWND) {
+    struct SpinnerPair {
+        edit: HWND,
+        edit_rect: RECT,
+        updown: HWND,
+        updown_rect: RECT,
+    }
+    let mut edits: Vec<(HWND, RECT)> = Vec::new();
+    let mut updowns: Vec<(HWND, RECT)> = Vec::new();
+    let mut headers: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            let rect = window_rect_in_parent(child, dialog);
+            if rect.right > rect.left && rect.bottom > rect.top {
+                if class == "edit" {
+                    edits.push((child, rect));
+                } else if class == "msctls_updown32" {
+                    updowns.push((child, rect));
+                } else if class == "static"
+                    && GetWindowLongW(child, GWL_STYLE) & SS_TYPEMASK == SS_LEFT
+                {
+                    headers.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    let mut spinners: Vec<SpinnerPair> = Vec::new();
+    for (updown, updown_rect) in updowns {
+        if let Some((edit, edit_rect)) = edits
+            .iter()
+            .filter(|edit| {
+                edit.1.top < updown_rect.bottom
+                    && edit.1.bottom > updown_rect.top
+                    && updown_rect.left >= edit.1.left
+                    && updown_rect.left <= edit.1.right + 2
+            })
+            .min_by_key(|edit| (updown_rect.left - edit.1.right).abs())
+        {
+            spinners.push(SpinnerPair {
+                edit: *edit,
+                edit_rect: *edit_rect,
+                updown,
+                updown_rect,
+            });
+        }
+    }
+    spinners.sort_by_key(|spinner| (spinner.edit_rect.top, spinner.edit_rect.left));
+    let mut rows: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    while start < spinners.len() {
+        let top = spinners[start].edit_rect.top;
+        let mut end = start + 1;
+        while end < spinners.len() && (spinners[end].edit_rect.top - top).abs() <= 4 {
+            end += 1;
+        }
+        rows.push((start, end));
+        start = end;
+    }
+    if rows.len() >= 2 {
+        let columns = rows
+            .iter()
+            .map(|(start, end)| end - start)
+            .min()
+            .unwrap_or(0);
+        for column in 0..columns {
+            let edit_left = rows
+                .iter()
+                .map(|(start, _)| spinners[start + column].edit_rect.left)
+                .min()
+                .unwrap_or(0);
+            let updown_left = rows
+                .iter()
+                .map(|(start, _)| spinners[start + column].updown_rect.left)
+                .min()
+                .unwrap_or(0);
+            for &(start, _) in &rows {
+                let spinner = &mut spinners[start + column];
+                if spinner.edit_rect.left != edit_left {
+                    let width = spinner.edit_rect.right - spinner.edit_rect.left;
+                    let height = spinner.edit_rect.bottom - spinner.edit_rect.top;
+                    SetWindowPos(
+                        spinner.edit,
+                        std::ptr::null_mut(),
+                        edit_left,
+                        spinner.edit_rect.top,
+                        width,
+                        height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    spinner.edit_rect.left = edit_left;
+                    spinner.edit_rect.right = edit_left + width;
+                    record_applied(spinner.edit, spinner.edit_rect);
+                }
+                if spinner.updown_rect.left != updown_left {
+                    let width = spinner.updown_rect.right - spinner.updown_rect.left;
+                    let height = spinner.updown_rect.bottom - spinner.updown_rect.top;
+                    SetWindowPos(
+                        spinner.updown,
+                        std::ptr::null_mut(),
+                        updown_left,
+                        spinner.updown_rect.top,
+                        width,
+                        height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    spinner.updown_rect.left = updown_left;
+                    spinner.updown_rect.right = updown_left + width;
+                    record_applied(spinner.updown, spinner.updown_rect);
+                }
+            }
+        }
+    }
+    let columns: Vec<RECT> = spinners
+        .iter()
+        .map(|spinner| RECT {
+            left: spinner.edit_rect.left,
+            top: spinner.edit_rect.top.min(spinner.updown_rect.top),
+            right: spinner.updown_rect.right,
+            bottom: spinner.edit_rect.bottom.max(spinner.updown_rect.bottom),
+        })
+        .collect();
+    if let Some(top) = columns.iter().map(|column| column.top).min() {
+        let mut first_row: Vec<RECT> = columns
+            .into_iter()
+            .filter(|column| (column.top - top).abs() <= 4)
+            .collect();
+        first_row.sort_by_key(|column| column.left);
+        if first_row.len() >= 2 {
+            let first_top = first_row
+                .iter()
+                .map(|column| column.top)
+                .min()
+                .unwrap_or(top);
+            for (header, rect) in headers {
+                let gap = first_top - rect.bottom;
+                if !(0..=16).contains(&gap) {
+                    continue;
+                }
+                let Some(left) = spinner_header_target(rect, &first_row) else {
+                    continue;
+                };
+                if left == rect.left {
+                    continue;
+                }
+                let width = rect.right - rect.left;
+                let height = rect.bottom - rect.top;
+                SetWindowPos(
+                    header,
+                    std::ptr::null_mut(),
+                    left,
+                    rect.top,
+                    width,
+                    height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                record_applied(
+                    header,
+                    RECT {
+                        left,
+                        top: rect.top,
+                        right: left + width,
+                        bottom: rect.top + height,
+                    },
+                );
+            }
+        }
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            align_spinner_headers(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
 /// Restore spacing between right-aligned command buttons after the per-control
 /// fit pass.  A button widened/clamped on the right must not slide over the
 /// "下一步"/"完成" button immediately to its left.
@@ -1545,5 +1748,24 @@ mod tests {
             dropdown_width_for_button_gap(rect(1099, 1472), 1457),
             Some(352)
         );
+    }
+
+    #[test]
+    fn spinner_headers_follow_their_edit_updown_columns() {
+        let header = |left, right| RECT {
+            top: 191,
+            bottom: 205,
+            ..rect(left, right)
+        };
+        let column = |left, right| RECT {
+            top: 209,
+            bottom: 230,
+            ..rect(left, right)
+        };
+        let columns = [column(115, 198), column(204, 286), column(292, 371)];
+        assert_eq!(spinner_header_target(header(104, 187), &columns), Some(115));
+        assert_eq!(spinner_header_target(header(193, 276), &columns), Some(204));
+        assert_eq!(spinner_header_target(header(282, 365), &columns), Some(292));
+        assert_eq!(spinner_header_target(header(104, 110), &columns), None);
     }
 }
