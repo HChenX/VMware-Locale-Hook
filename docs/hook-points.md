@@ -39,6 +39,7 @@
 
 - `SetTimer` 延迟一次布局，`ShowWindow`、`SetWindowPos`、`CreateWindowExW`、`SetWindowText` 触发调度。
 - 标准控件按真实字体测量：右对齐标签向左扩展，超宽文本换行并下移后续控件，对话框限制在工作区。
+- 同排控件被更宽的译文向右推移后，按父窗口客户区/所属 GroupBox 的可用右边界钳制：按钮保留宽度并回退位移，ComboBox、Edit、DateTimePicker 等保留左侧间距并最多收缩到原宽度的 2/3（不低于 48px），避免右边框和下拉箭头被裁掉。右对齐按钮（含 `CNoFlickerButton`）以可用右边界为锚向左扩展。
 - Static 与 GroupBox 在 Win32 中是兄弟窗口；换行宽度会收窄到所属 GroupBox 内部，避免最后一个字
   画到分组框外。
 - 延迟布局结束时对整个对话框 `InvalidateRect` 一次，清除控件收缩/移动后留下的旧像素；不强制同步重绘。

@@ -305,11 +305,16 @@ pub unsafe fn fit_control(window: HWND) {
     }
 
     // Buttons in a right-aligned button row must grow to the left; clamping
-    // them at the client edge clips their caption.
-    if lower == "button" && baseline.right >= client.right - 48 {
+    // them at the client edge clips their caption.  VMware also uses its
+    // custom CNoFlickerButton class in several legacy dialogs.
+    if is_button_like(&lower) && baseline.right >= client.right - 48 {
         let target_width = desired.max(width + 4);
-        let x = (baseline.right - target_width).max(4);
-        let target_width = (baseline.right - x).max(width + 4);
+        // A preceding translated button may already have pushed this button's
+        // right edge past the client area.  Anchor the repaired button at the
+        // usable right boundary instead of preserving that overflow.
+        let right = baseline.right.min(max_right).max(4);
+        let x = (right - target_width).max(4);
+        let target_width = (right - x).max(width + 4);
         SetWindowPos(
             window,
             std::ptr::null_mut(),
@@ -529,6 +534,10 @@ unsafe fn shift_following(window: HWND, old_right: i32, delta: i32) {
     if parent.is_null() {
         return;
     }
+    let mut parent_client: RECT = std::mem::zeroed();
+    if GetClientRect(parent, &mut parent_client) == 0 {
+        return;
+    }
     let mut sibling = GetWindow(parent, GW_CHILD);
     while !sibling.is_null() {
         if sibling != window && IsWindowVisible(sibling) != 0 {
@@ -540,28 +549,87 @@ unsafe fn shift_following(window: HWND, old_right: i32, delta: i32) {
                 if GetWindowRect(sibling, &mut current) != 0 {
                     let width = current.right - current.left;
                     let height = current.bottom - current.top;
-                    SetWindowPos(
+                    let mut class_buffer = [0u16; 64];
+                    let class_length = GetClassNameW(
                         sibling,
-                        std::ptr::null_mut(),
-                        rect.left + delta,
-                        rect.top,
+                        class_buffer.as_mut_ptr(),
+                        class_buffer.len() as i32,
+                    );
+                    let lower =
+                        String::from_utf16_lossy(&class_buffer[..class_length.max(0) as usize])
+                            .to_ascii_lowercase();
+                    let mut allowed_right = parent_client.right - 4;
+                    if let Some(group) = group_bounds(parent, sibling, rect) {
+                        allowed_right = allowed_right.min(group.right - 4);
+                    }
+                    let (left, width) = clamp_shifted_control(
+                        &lower,
+                        rect,
                         width,
-                        height,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
+                        rect.left + delta,
+                        allowed_right,
                     );
-                    record_applied(
-                        sibling,
-                        RECT {
-                            left: rect.left + delta,
-                            top: rect.top,
-                            right: rect.left + delta + width,
-                            bottom: rect.top + height,
-                        },
-                    );
+                    if left != rect.left || width != current.right - current.left {
+                        SetWindowPos(
+                            sibling,
+                            std::ptr::null_mut(),
+                            left,
+                            rect.top,
+                            width,
+                            height,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                        record_applied(
+                            sibling,
+                            RECT {
+                                left,
+                                top: rect.top,
+                                right: left + width,
+                                bottom: rect.top + height,
+                            },
+                        );
+                    }
                 }
             }
         }
         sibling = GetWindow(sibling, GW_HWNDNEXT);
+    }
+}
+
+fn is_button_like(class: &str) -> bool {
+    matches!(class, "button" | "cnoflickerbutton")
+}
+
+/// Keep a sibling shifted by a wider translated label inside the parent's
+/// usable right edge.  Buttons keep their box width and give up horizontal
+/// displacement (a later right-aligned fit can grow them left).  Content
+/// controls such as ComboBox and DateTimePicker keep their left gap and give
+/// up a few pixels of width, so their arrow/border stays visible.
+fn clamp_shifted_control(
+    class: &str,
+    rect: RECT,
+    width: i32,
+    proposed_left: i32,
+    allowed_right: i32,
+) -> (i32, i32) {
+    if width <= 0 || proposed_left + width <= allowed_right {
+        return (proposed_left, width);
+    }
+    if is_button_like(class) {
+        let left = proposed_left.min((allowed_right - width).max(rect.left));
+        return (left, width.min((allowed_right - left).max(1)));
+    }
+    let min_width = ((width * 2) / 3).max(48).min(width);
+    let available = allowed_right - proposed_left;
+    if available >= min_width {
+        return (proposed_left, available.min(width));
+    }
+    let left = proposed_left.min((allowed_right - width).max(rect.left));
+    let available_from_left = allowed_right - left;
+    if available_from_left >= min_width {
+        (left, available_from_left.min(width))
+    } else {
+        (rect.left, (allowed_right - rect.left).max(1).min(width))
     }
 }
 
@@ -726,4 +794,54 @@ fn margin_for(class: &str, style: i32) -> i32 {
         return 16;
     }
     8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(left: i32, right: i32) -> RECT {
+        RECT {
+            left,
+            top: 0,
+            right,
+            bottom: 20,
+        }
+    }
+
+    #[test]
+    fn shifted_control_clamps_at_parent_right_edge() {
+        let control = rect(638, 840);
+        assert_eq!(
+            clamp_shifted_control("combobox", control, 202, 652, 848),
+            (652, 196)
+        );
+        let picker = rect(589, 840);
+        assert_eq!(
+            clamp_shifted_control("SysDateTimePick32", picker, 251, 603, 848),
+            (603, 245)
+        );
+    }
+
+    #[test]
+    fn shifted_buttons_keep_their_width_inside_the_edge() {
+        let button = rect(640, 717);
+        assert_eq!(
+            clamp_shifted_control("button", button, 77, 668, 728),
+            (651, 77)
+        );
+        assert_eq!(
+            clamp_shifted_control("cnoflickerbutton", button, 77, 668, 728),
+            (651, 77)
+        );
+    }
+
+    #[test]
+    fn shifted_controls_inside_the_edge_are_untouched() {
+        let control = rect(100, 180);
+        assert_eq!(
+            clamp_shifted_control("combobox", control, 80, 108, 240),
+            (108, 80)
+        );
+    }
 }
