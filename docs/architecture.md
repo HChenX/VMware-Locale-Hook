@@ -33,7 +33,7 @@ vmware.exe ──► CreateFileW(.../messages/<tag>/vmware.vmsg)│
 |---|---|
 | `lib.rs` | 读取配置、文件/加载器 Hook（`CreateFileW`、`GetFileAttributesW`、`LoadLibraryExW`）、日志、UI/文件两种 profile |
 | `child.rs` | 拦截 `CreateProcessW`，向 VMware 安装目录下的后代进程注入 DLL |
-| `elevation.rs` | 在 `vmnetcfg.exe` 中拦截 `ShellExecuteExW("runas", vmnetcfg.exe)`，改为 `ShellExecuteExW("runas", vmlh-run.exe --vmnetcfg)`，由提权后的启动器注入并启动新的虚拟网络编辑器 |
+| `elevation.rs` | 在 `vmnetcfg.exe` 中拦截 `ShellExecuteExW("runas", vmnetcfg.exe)`，改为 `ShellExecuteExW("runas", vmlh-run.exe --vmnetcfg --state-file <vmlh-hook.json>)`；提权后的启动器按已解析的 launch state（install_dir / locale / catalog / resources / text_map）注入并启动新的虚拟网络编辑器，不重新读取默认配置或重猜语言包 |
 | `locale_hook.rs` | 修正 `vmnetcfg.exe` 的 `Msg_SetLocale` / `Locale_GetUserLanguage` |
 | `text_bridge.rs` | 按英文源文本查 `text-map.json`，在窗口文本与 GDI 绘制边界翻译；拒绝会破坏格式参数的译文 |
 | `gdi_text.rs` | `DrawTextW/Ex`、`TextOutW`、`ExtTextOutW`：只替换文本，不改调用方 RECT/字号；需要时临时选用 CJK 字体 |

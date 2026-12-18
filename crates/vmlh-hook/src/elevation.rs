@@ -8,7 +8,7 @@
 //! new editor reads its catalog.
 
 use std::ffi::c_void;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use minhook::MinHook;
@@ -76,6 +76,56 @@ struct ElevationRedirect {
     log: String,
 }
 
+fn active_state_path(hook_path: &Path) -> Option<PathBuf> {
+    let primary = hook_path.with_file_name("vmlh-hook.json");
+    if primary.is_file() {
+        return Some(primary);
+    }
+    let fallback = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join("VMwareLocaleHook")
+        .join("hook.json");
+    fallback.is_file().then_some(fallback)
+}
+
+fn quote_argument(value: &str) -> String {
+    if !value.is_empty() && !value.chars().any(|ch| ch.is_whitespace() || ch == '"') {
+        return value.to_string();
+    }
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    let mut backslashes = 0usize;
+    for ch in value.chars() {
+        match ch {
+            '\\' => {
+                backslashes += 1;
+            }
+            '"' => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                quoted.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes));
+                backslashes = 0;
+                quoted.push(ch);
+            }
+        }
+    }
+    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
+    quoted.push('"');
+    quoted
+}
+
+fn redirect_parameters(original_parameters: &str, state_path: &Path) -> String {
+    let state = quote_argument(&state_path.to_string_lossy());
+    let mut parameters = format!("--vmnetcfg --state-file {state}");
+    if !original_parameters.trim().is_empty() {
+        parameters.push(' ');
+        parameters.push_str(original_parameters);
+    }
+    parameters
+}
+
 unsafe fn prepare_redirect(info: &SHELLEXECUTEINFOW) -> Option<ElevationRedirect> {
     if process_is_elevated() != Some(false) {
         return None;
@@ -99,16 +149,20 @@ unsafe fn prepare_redirect(info: &SHELLEXECUTEINFOW) -> Option<ElevationRedirect
         ));
         return None;
     }
-    let original_parameters = crate::wide_string(info.lpParameters);
-    let parameters = if original_parameters.trim().is_empty() {
-        "--vmnetcfg".to_string()
-    } else {
-        format!("--vmnetcfg {original_parameters}")
+    let Some(state_path) = active_state_path(hook_path) else {
+        crate::log(&format!(
+            "elevate_redirect_unavailable reason=launch_state hook={}",
+            hook_path.display()
+        ));
+        return None;
     };
+    let original_parameters = crate::wide_string(info.lpParameters);
+    let parameters = redirect_parameters(&original_parameters, &state_path);
     let directory = launcher.parent().unwrap_or_else(|| Path::new("."));
     let log = format!(
-        "elevate_redirect verb={verb:?} file={file:?} original_params={original_parameters:?} launcher={}",
-        launcher.display()
+        "elevate_redirect verb={verb:?} file={file:?} original_params={original_parameters:?} launcher={} state_file={}",
+        launcher.display(),
+        state_path.display()
     );
     Some(ElevationRedirect {
         launcher: crate::font_util::wide_nul(&launcher.to_string_lossy()),
@@ -167,5 +221,24 @@ mod tests {
             "runas",
             r"C:\Program Files\VMware\VMware Workstation\vmware.exe"
         ));
+    }
+
+    #[test]
+    fn redirect_forwards_the_active_launch_state_file() {
+        let state =
+            Path::new(r"C:\Users\Wu Hao\AppData\Local\Programs\VMware Locale Hook\vmlh-hook.json");
+        assert_eq!(
+            redirect_parameters("", state),
+            r#"--vmnetcfg --state-file "C:\Users\Wu Hao\AppData\Local\Programs\VMware Locale Hook\vmlh-hook.json""#
+        );
+        assert_eq!(
+            redirect_parameters("--verbose", Path::new(r"C:\state.json")),
+            r"--vmnetcfg --state-file C:\state.json --verbose"
+        );
+        assert_eq!(
+            quote_argument(r"C:\path with space\"),
+            r#""C:\path with space\\""#
+        );
+        assert_eq!(quote_argument(r#"a"b"#), r#""a\"b""#);
     }
 }

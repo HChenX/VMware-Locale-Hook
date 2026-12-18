@@ -632,10 +632,7 @@ fn button_row_shifts(rects: &[RECT], min_gap: i32) -> Vec<i32> {
     let mut right_limit = rects[rects.len() - 1].left - min_gap;
     for index in (0..rects.len() - 1).rev() {
         let rect = rects[index];
-        if rect.right <= right_limit {
-            break;
-        }
-        let shift = rect.right - right_limit;
+        let shift = (rect.right - right_limit).max(0);
         shifts[index] = shift;
         right_limit = rect.left - shift - min_gap;
     }
@@ -1094,6 +1091,32 @@ unsafe fn normalize_dropdown_button_gaps(dialog: HWND) {
     }
 }
 
+struct SpinnerPair {
+    edit: HWND,
+    edit_rect: RECT,
+    updown: HWND,
+    updown_rect: RECT,
+}
+
+fn sort_spinner_rows(spinners: &mut [SpinnerPair]) -> Vec<(usize, usize)> {
+    spinners.sort_by_key(|spinner| (spinner.edit_rect.top, spinner.edit_rect.left));
+    let mut rows: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    while start < spinners.len() {
+        let top = spinners[start].edit_rect.top;
+        let mut end = start + 1;
+        while end < spinners.len() && (spinners[end].edit_rect.top - top).abs() <= 4 {
+            end += 1;
+        }
+        // Vertical jitter must not break column order: a right-hand control
+        // one pixel higher would otherwise be paired with the left column.
+        spinners[start..end].sort_by_key(|spinner| spinner.edit_rect.left);
+        rows.push((start, end));
+        start = end;
+    }
+    rows
+}
+
 fn spinner_header_target(header: RECT, columns: &[RECT]) -> Option<i32> {
     let header_width = header.right - header.left;
     if header_width <= 0 || columns.len() < 2 {
@@ -1115,12 +1138,6 @@ fn spinner_header_target(header: RECT, columns: &[RECT]) -> Option<i32> {
 /// Edit + UpDown columns below; translated labels or resized dialog units can
 /// leave them horizontally off by more than 10px.
 unsafe fn align_spinner_headers(dialog: HWND) {
-    struct SpinnerPair {
-        edit: HWND,
-        edit_rect: RECT,
-        updown: HWND,
-        updown_rect: RECT,
-    }
     let mut edits: Vec<(HWND, RECT)> = Vec::new();
     let mut updowns: Vec<(HWND, RECT)> = Vec::new();
     let mut headers: Vec<(HWND, RECT)> = Vec::new();
@@ -1166,18 +1183,7 @@ unsafe fn align_spinner_headers(dialog: HWND) {
             });
         }
     }
-    spinners.sort_by_key(|spinner| (spinner.edit_rect.top, spinner.edit_rect.left));
-    let mut rows: Vec<(usize, usize)> = Vec::new();
-    let mut start = 0usize;
-    while start < spinners.len() {
-        let top = spinners[start].edit_rect.top;
-        let mut end = start + 1;
-        while end < spinners.len() && (spinners[end].edit_rect.top - top).abs() <= 4 {
-            end += 1;
-        }
-        rows.push((start, end));
-        start = end;
-    }
+    let rows = sort_spinner_rows(&mut spinners);
     if rows.len() >= 2 {
         let columns = rows
             .iter()
@@ -1622,6 +1628,8 @@ mod tests {
     fn button_row_preserves_spacing_when_right_button_is_anchored() {
         let row = [rect(485, 567), rect(573, 657), rect(653, 730)];
         assert_eq!(button_row_shifts(&row, 6), vec![10, 10, 0]);
+        let earlier_overlap = [rect(100, 180), rect(175, 255), rect(270, 350)];
+        assert_eq!(button_row_shifts(&earlier_overlap, 6), vec![11, 0, 0]);
         let spaced = [rect(485, 567), rect(573, 657), rect(663, 740)];
         assert_eq!(button_row_shifts(&spaced, 6), vec![0, 0, 0]);
         let separated = [
@@ -1767,5 +1775,41 @@ mod tests {
         assert_eq!(spinner_header_target(header(193, 276), &columns), Some(204));
         assert_eq!(spinner_header_target(header(282, 365), &columns), Some(292));
         assert_eq!(spinner_header_target(header(104, 110), &columns), None);
+    }
+
+    #[test]
+    fn spinner_rows_sort_left_to_right_despite_vertical_jitter() {
+        let spinner = |left, top| {
+            let edit_rect = RECT {
+                top,
+                bottom: top + 21,
+                ..rect(left, left + 66)
+            };
+            let updown_rect = RECT {
+                top,
+                bottom: top + 21,
+                ..rect(left + 65, left + 83)
+            };
+            SpinnerPair {
+                edit: std::ptr::null_mut(),
+                edit_rect,
+                updown: std::ptr::null_mut(),
+                updown_rect,
+            }
+        };
+        let mut spinners = vec![
+            spinner(300, 100),
+            spinner(100, 101),
+            spinner(100, 130),
+            spinner(300, 130),
+        ];
+        assert_eq!(sort_spinner_rows(&mut spinners), vec![(0, 2), (2, 4)]);
+        assert_eq!(
+            spinners
+                .iter()
+                .map(|spinner| spinner.edit_rect.left)
+                .collect::<Vec<_>>(),
+            vec![100, 300, 100, 300]
+        );
     }
 }

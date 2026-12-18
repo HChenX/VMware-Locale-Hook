@@ -103,6 +103,7 @@ def render_pack(
     rendered: dict[str, str] = {}
     count = 0
     preserved_count = 0
+    seen_preserved: set[str] = set()
     for path in sorted(source_dir.glob("*.jsonl")):
         records = []
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -119,6 +120,7 @@ def render_pack(
                         "review it before regenerating zh_TW"
                     )
                 records.append(manual)
+                seen_preserved.add(key)
                 preserved_count += 1
                 continue
             target = entry.get("target", "")
@@ -135,6 +137,14 @@ def render_pack(
             "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n"
         )
         count += len(records)
+    missing = sorted(set(preserved) - seen_preserved)
+    if missing:
+        preview = ", ".join(missing[:10])
+        extra = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
+        raise SystemExit(
+            f"reviewed zh_TW entries are missing from zh_CN: {preview}{extra}; "
+            "review whether to remove or rename these translations before regenerating zh_TW"
+        )
     return rendered, count, preserved_count
 
 

@@ -40,12 +40,12 @@
 - `SetTimer` 延迟一次布局，`ShowWindow`、`SetWindowPos`、`CreateWindowExW`、`SetWindowText` 触发调度。
 - 标准控件按真实字体测量：右对齐标签向左扩展，超宽文本换行并下移后续控件，对话框限制在工作区。全局字体替换也会撑宽纯拉丁字母的按钮/单选项（如选择客户机操作系统的 `Microsoft Windows(W)` 等），所以按钮类即便不含 CJK 也参与测量与扩宽。
 - 同排控件被更宽的译文向右推移后，按父窗口客户区/所属 GroupBox 的可用右边界钳制：按钮保留宽度并回退位移，ComboBox、Edit、DateTimePicker 等保留左侧间距并最多收缩到原宽度的 2/3（不低于 48px），避免右边框和下拉箭头被裁掉。右对齐按钮（含 `CNoFlickerButton`）以可用右边界为锚向左扩展。
-- 布局收尾时对右对齐的命令按钮行（`Button` 的 `BS_PUSHBUTTON` / `BS_DEFPUSHBUTTON` 与 `CNoFlickerButton`）从右向左补足至少 6px 的横向间距：最右按钮贴住可用右边界，左边相邻的“上一步/下一步/完成”等按钮同步左移，避免被更宽的邻居挤压或覆盖。
+- 布局收尾时对右对齐的命令按钮行（`Button` 的 `BS_PUSHBUTTON` / `BS_DEFPUSHBUTTON` 与 `CNoFlickerButton`）从右向左补足至少 6px 的横向间距：最右按钮贴住可用右边界，左边相邻的“上一步/下一步/完成”等按钮同步左移，避免被更宽的邻居挤压或覆盖。即使当前按钮与右侧间距已足够，也继续向左更新右边界并检查更早的按钮，避免中间无重叠但最左两枚重叠时提前停止。
 - 按钮行分组允许最多 4px 的顶边误差；行内随后按 `rect.left` 重新排序，再确定最右按钮与左移量，避免顶边略有高低时把顺序排反。
 - 布局收尾时还将同一父页面内纵向连续、横向同列的 ComboBox 成组对齐：共享左边缘取组内最大左边界（左侧避开所有标签），共享宽度取组内最大宽度并限制在父客户区/所属 GroupBox 的可用右边界内。高级设置的进程优先级两个下拉框、处理器数量的两个下拉框因此等宽且左右边缘一致。
 - 布局收尾时还会对齐同一 GroupBox 内纵向排列、右边缘相近的命令按钮列：共享右边界取当前右边缘的中位数（避免被单个外移按钮带偏），宽度取列内最大按钮宽度，使各按钮左右边缘一致。宽高比（最大/最小宽度）限制在 1.5 以内，且只处理不重叠的上下行。
 - 完成按钮列对齐后再检查 ComboBox 与同一行右侧命令按钮的横向间距；若小于 6px（含重叠），保持下拉框左边界和按钮位置，收窄下拉框宽度补足间距，但不低于原宽度的 2/3（且不低于 48px）。虚拟网络编辑器的“已桥接至”下拉框与“自动设置”按钮因此不再贴靠。
-- 布局收尾时还会识别多行多列的 spinner 网格：把同一行的 `Edit` 与紧邻的 `msctls_updown32` 配成一组，各列跨行对齐 `Edit` 左边界和 UpDown 左边界；再把紧贴首行上方（间距 0–16px）且与列水平重叠超过自身宽度一半的 `SS_LEFT` Static 标题对齐到该列左边界。DHCP 设置的“天 / 小时 / 分钟”与两行租用时间输入框因此按列对齐。
+- 布局收尾时还会识别多行多列的 spinner 网格：把同一行的 `Edit` 与紧邻的 `msctls_updown32` 配成一组；按 `top` 分组（允许 4px 垂直抖动）后，每行必须再按 `left` 从左到右排序，避免右侧控件高 1px 时被当成左列。各列跨行对齐 `Edit` 左边界和 UpDown 左边界；再把紧贴首行上方（间距 0–16px）且与列水平重叠超过自身宽度一半的 `SS_LEFT` Static 标题对齐到该列左边界。DHCP 设置的“天 / 小时 / 分钟”与两行租用时间输入框因此按列对齐。
 - 纵向相邻的复选框（`BS_CHECKBOX` / `BS_AUTOCHECKBOX` / `BS_3STATE` / `BS_AUTO3STATE`）也按列对齐到组内最大左边界；复选框右移时，同一行右侧的控件（例如“保存到”位置下拉框）通过 `shift_following` 同步平移，保持原有间距。行分组阈值使用 DPI-aware 物理像素（48px），避免高缩放下漏掉相邻两行。
 - Static 与 GroupBox 在 Win32 中是兄弟窗口；换行宽度会收窄到所属 GroupBox 内部，避免最后一个字
   画到分组框外。
@@ -66,8 +66,10 @@
 - UI profile：`vmware.exe`、`vmnetcfg.exe`、`vmware-tray.exe`、`vmware-kvm.exe`、
   `vmware-remotemks.exe`，安装全部 Hook；安装目录下的其他 exe 为 file-only profile。
 - 虚拟网络编辑器的“更改设置”由 `vmnetcfg.exe` 调用 `ShellExecuteExW("runas", ...)` 触发 UAC。
-  未提权的 `vmnetcfg.exe` 会把这个请求重定向到 `vmlh-run.exe --vmnetcfg`；UAC 提升的是启动器，
-  启动器再用管理员令牌启动同架构的 `vmnetcfg.exe` 并注入 Hook（高完整性到高完整性）。提权后的进程不再重定向，避免递归。
+  未提权的 `vmnetcfg.exe` 会把这个请求重定向到 `vmlh-run.exe --vmnetcfg --state-file <vmlh-hook.json>`；UAC 提升的是启动器，
+  启动器读取 Hook 当前生效的 sidecar state（`installDir` / `locale` / `catalog` / `resources` / `textMap`，即最初解析出的安装与本地化状态），
+  再用管理员令牌启动同架构的 `vmnetcfg.exe` 并注入 Hook（高完整性到高完整性）。`--state-file` 缺失 catalog 等文件时直接报错，不回退到默认安装或默认语言包。
+  提权后的进程不再重定向，避免递归。
 - 注入使用 `CREATE_SUSPENDED` + `CreateRemoteThread(LoadLibraryW)`；调用方没有要求挂起时，
   注入结束后恢复线程，失败同样恢复并记录。
 

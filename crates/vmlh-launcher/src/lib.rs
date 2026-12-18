@@ -61,19 +61,24 @@ struct LaunchOptions {
     reference: Option<PathBuf>,
     install_dir: Option<PathBuf>,
     catalog: Option<PathBuf>,
+    state_file: Option<PathBuf>,
     legacy_ja: bool,
     vmnetcfg: bool,
     vmware_args: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HookSidecar {
     locale: String,
     catalog: String,
+    #[serde(default)]
     install_dir: String,
+    #[serde(default)]
     log_dir: String,
+    #[serde(default)]
     resources: BTreeMap<String, String>,
+    #[serde(default)]
     text_map: String,
 }
 
@@ -132,6 +137,13 @@ pub fn run_from_args(args: Vec<OsString>) -> Result<i32> {
             "--catalog" => {
                 options.catalog = Some(PathBuf::from(take_value(&args, &mut index, "--catalog")?));
             }
+            "--state-file" => {
+                options.state_file = Some(PathBuf::from(take_value(
+                    &args,
+                    &mut index,
+                    "--state-file",
+                )?));
+            }
             "--legacy-ja" => options.legacy_ja = true,
             "--vmnetcfg" => options.vmnetcfg = true,
             "--help" | "-h" => {
@@ -152,6 +164,7 @@ pub fn usage() -> String {
         "  --pack <dir>         language pack directory (repeatable)",
         "  --reference <file>   English reference snapshot (coverage report)",
         "  --catalog <file>     use a prebuilt .vmsg instead of composing packs",
+        "  --state-file <json>  resume from a prepared launch-state sidecar",
         "  --legacy-ja          temporarily redirect vmui/vmappsdk to the ja satellites",
         "  --vmnetcfg           launch Virtual Network Editor instead of Workstation",
         "  --install-dir <dir>  override the detected VMware installation",
@@ -199,6 +212,17 @@ pub fn product_version() -> String {
 }
 
 fn launch(options: LaunchOptions, raw_args: &[OsString]) -> Result<i32> {
+    if let Some(state_file) = options.state_file.as_deref() {
+        let (install_dir, prepared) = prepared_from_state_file(state_file)?;
+        log_event(&format!(
+            "launch_state file={} install_dir={} locale={} catalog={}",
+            state_file.display(),
+            install_dir.display(),
+            prepared.locale,
+            prepared.catalog.display()
+        ));
+        return finish_launch(&options, raw_args, install_dir, prepared);
+    }
     let config = load_config();
     let install_dir = options
         .install_dir
@@ -224,13 +248,13 @@ fn launch(options: LaunchOptions, raw_args: &[OsString]) -> Result<i32> {
     }
 
     let locale = resolve_locale(&options, &config)?;
-    let prepared = match options.catalog {
+    let prepared = match &options.catalog {
         Some(catalog) => {
             if !catalog.is_file() {
                 bail!("catalog {} does not exist", catalog.display());
             }
             PreparedCatalog {
-                catalog,
+                catalog: catalog.clone(),
                 locale: locale.clone(),
                 resources: BTreeMap::new(),
                 text_map: None,
@@ -238,7 +262,27 @@ fn launch(options: LaunchOptions, raw_args: &[OsString]) -> Result<i32> {
         }
         None => prepare_catalog(&install_dir, &locale, &options, &config)?,
     };
+    finish_launch(&options, raw_args, install_dir, prepared)
+}
 
+fn finish_launch(
+    options: &LaunchOptions,
+    raw_args: &[OsString],
+    install_dir: PathBuf,
+    prepared: PreparedCatalog,
+) -> Result<i32> {
+    let target_name = if options.vmnetcfg {
+        "vmnetcfg.exe"
+    } else {
+        "vmware.exe"
+    };
+    let target = install_dir.join(target_name);
+    if !target.is_file() {
+        bail!("{} does not exist", target.display());
+    }
+    if let Some(runner) = delegated_runner(&target)? {
+        return delegate(&runner, raw_args);
+    }
     let hook_dll = find_hook_dll()?;
     write_sidecars(&hook_dll, &prepared, &install_dir)?;
     log_event(&format!(
@@ -264,6 +308,73 @@ fn launch(options: LaunchOptions, raw_args: &[OsString]) -> Result<i32> {
     }
     unsafe { CloseHandle(process) };
     Ok(0)
+}
+
+fn prepared_from_state_file(path: &Path) -> Result<(PathBuf, PreparedCatalog)> {
+    let bytes =
+        fs::read(path).with_context(|| format!("cannot read launch state {}", path.display()))?;
+    let state: HookSidecar = serde_json::from_slice(&bytes)
+        .with_context(|| format!("invalid launch state {}", path.display()))?;
+    if state.locale.trim().is_empty() {
+        bail!("launch state {} does not record a locale", path.display());
+    }
+    let locale = normalize_locale(&state.locale).context("invalid locale in launch state")?;
+    if state.install_dir.is_empty() {
+        bail!("launch state {} does not record installDir", path.display());
+    }
+    let install_dir = fs::canonicalize(&state.install_dir).with_context(|| {
+        format!(
+            "installation directory {} recorded in launch state does not exist",
+            state.install_dir
+        )
+    })?;
+    if !install_dir.is_dir() {
+        bail!(
+            "installation path {} recorded in launch state is not a directory",
+            install_dir.display()
+        );
+    }
+    if state.catalog.is_empty() {
+        bail!("launch state {} does not record a catalog", path.display());
+    }
+    let catalog = fs::canonicalize(&state.catalog).with_context(|| {
+        format!(
+            "catalog {} recorded in launch state does not exist",
+            state.catalog
+        )
+    })?;
+    if !catalog.is_file() {
+        bail!(
+            "catalog {} recorded in launch state is not a file",
+            catalog.display()
+        );
+    }
+    let resources = state
+        .resources
+        .into_iter()
+        .filter_map(|(kind, value)| {
+            fs::canonicalize(value)
+                .ok()
+                .filter(|path| path.is_file())
+                .map(|path| (kind, path.display().to_string()))
+        })
+        .collect();
+    let text_map = if state.text_map.is_empty() {
+        None
+    } else {
+        fs::canonicalize(&state.text_map)
+            .ok()
+            .filter(|path| path.is_file())
+    };
+    Ok((
+        install_dir,
+        PreparedCatalog {
+            catalog,
+            locale,
+            resources,
+            text_map,
+        },
+    ))
 }
 
 fn resolve_locale(options: &LaunchOptions, config: &FileConfig) -> Result<String> {
@@ -764,4 +875,85 @@ fn registry_string(subkey: &str, value: &str) -> Option<String> {
     }
     let length = (size as usize / 2).saturating_sub(1);
     Some(String::from_utf16_lossy(&buffer[..length]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temporary_root() -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "vmlh-launcher-state-test-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).expect("create temp root");
+        root
+    }
+
+    #[test]
+    fn state_file_preserves_resolved_launch_state() {
+        let root = temporary_root();
+        let install_dir = root.join("VMware Workstation");
+        fs::create_dir_all(&install_dir).expect("create install dir");
+        let catalog = root.join("zh_CN-selected.vmsg");
+        fs::write(&catalog, b"catalog").expect("write catalog");
+        let resource = root.join("vmui-ja.dll");
+        fs::write(&resource, b"resource").expect("write resource");
+        let text_map = root.join("text-map.json");
+        fs::write(&text_map, b"{}").expect("write text map");
+        let state_path = root.join("vmlh-hook.json");
+        let state = HookSidecar {
+            locale: "zh_CN".to_string(),
+            catalog: catalog.display().to_string(),
+            install_dir: install_dir.display().to_string(),
+            log_dir: String::new(),
+            resources: BTreeMap::from([("vmui".to_string(), resource.display().to_string())]),
+            text_map: text_map.display().to_string(),
+        };
+        fs::write(&state_path, serde_json::to_vec(&state).unwrap()).expect("write state");
+
+        let expected_dir = fs::canonicalize(&install_dir).expect("canonical install dir");
+        let expected_catalog = fs::canonicalize(&catalog).expect("canonical catalog");
+        let expected_resource = fs::canonicalize(&resource)
+            .expect("canonical resource")
+            .to_string_lossy()
+            .into_owned();
+        let expected_text_map = fs::canonicalize(&text_map).ok();
+        let loaded = prepared_from_state_file(&state_path);
+        let _ = fs::remove_dir_all(&root);
+        let (resolved_dir, prepared) = loaded.expect("load state");
+        assert_eq!(resolved_dir, expected_dir);
+        assert_eq!(prepared.locale, "zh_CN");
+        assert_eq!(prepared.catalog, expected_catalog);
+        assert_eq!(
+            prepared.resources.get("vmui").map(String::as_str),
+            Some(expected_resource.as_str())
+        );
+        assert_eq!(prepared.text_map, expected_text_map);
+    }
+
+    #[test]
+    fn state_file_rejects_missing_catalog() {
+        let root = temporary_root();
+        let install_dir = root.join("install");
+        fs::create_dir_all(&install_dir).expect("create install dir");
+        let state_path = root.join("state.json");
+        let state = HookSidecar {
+            locale: "zh_CN".to_string(),
+            catalog: root.join("missing.vmsg").display().to_string(),
+            install_dir: install_dir.display().to_string(),
+            log_dir: String::new(),
+            resources: BTreeMap::new(),
+            text_map: String::new(),
+        };
+        fs::write(&state_path, serde_json::to_vec(&state).unwrap()).expect("write state");
+        let loaded = prepared_from_state_file(&state_path);
+        let _ = fs::remove_dir_all(&root);
+        assert!(loaded.is_err());
+    }
 }
