@@ -114,6 +114,7 @@ pub unsafe fn run_now(dialog: HWND) {
     crate::window_registry::repair_nested_pages(dialog);
     crate::font_fallback::apply_dialog(dialog);
     expand_dialog(dialog);
+    normalize_button_rows(dialog);
     // A resized Static/Button can leave glyph pixels behind in the area the
     // control no longer covers.  Invalidate the whole dialog once at the end of
     // the deferred pass so those stale pixels are erased without a synchronous
@@ -600,6 +601,104 @@ fn is_button_like(class: &str) -> bool {
     matches!(class, "button" | "cnoflickerbutton")
 }
 
+const BUTTON_ROW_MIN_GAP: i32 = 6;
+
+fn is_command_button(class: &str, style: i32) -> bool {
+    class == "cnoflickerbutton" || (class == "button" && matches!(style & BS_TYPEMASK, 0 | 1))
+}
+
+/// Compute leftward shifts for the contiguous right-aligned command-button
+/// row.  The rightmost button is already anchored at the usable right edge;
+/// moving earlier buttons left keeps the template's spacing instead of
+/// letting a widened neighbor crowd or overlap its right-hand button.
+fn button_row_shifts(rects: &[RECT], min_gap: i32) -> Vec<i32> {
+    let mut shifts = vec![0; rects.len()];
+    if rects.len() < 2 {
+        return shifts;
+    }
+    let mut right_limit = rects[rects.len() - 1].left - min_gap;
+    for index in (0..rects.len() - 1).rev() {
+        let rect = rects[index];
+        if rect.right <= right_limit {
+            break;
+        }
+        let shift = rect.right - right_limit;
+        shifts[index] = shift;
+        right_limit = rect.left - shift - min_gap;
+    }
+    shifts
+}
+
+/// Restore spacing between right-aligned command buttons after the per-control
+/// fit pass.  A button widened/clamped on the right must not slide over the
+/// "下一步"/"完成" button immediately to its left.
+unsafe fn normalize_button_rows(dialog: HWND) {
+    let mut client: RECT = std::mem::zeroed();
+    if GetClientRect(dialog, &mut client) == 0 {
+        return;
+    }
+    let mut buttons: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let class_length =
+                GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..class_length.max(0) as usize])
+                .to_ascii_lowercase();
+            let style = GetWindowLongW(child, GWL_STYLE);
+            if is_command_button(&class, style) {
+                let rect = window_rect_in_parent(child, dialog);
+                if rect.right > rect.left && rect.bottom > rect.top {
+                    buttons.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    buttons.sort_by_key(|(_, rect)| (rect.top, rect.left));
+    let mut start = 0usize;
+    while start < buttons.len() {
+        let top = buttons[start].1.top;
+        let mut end = start + 1;
+        while end < buttons.len() && (buttons[end].1.top - top).abs() <= 4 {
+            end += 1;
+        }
+        if end - start >= 2 && buttons[end - 1].1.right >= client.right - 48 {
+            let rects: Vec<RECT> = buttons[start..end].iter().map(|(_, rect)| *rect).collect();
+            let shifts = button_row_shifts(&rects, BUTTON_ROW_MIN_GAP);
+            for (offset, shift) in shifts.into_iter().enumerate() {
+                if shift <= 0 {
+                    continue;
+                }
+                let (window, rect) = buttons[start + offset];
+                let width = rect.right - rect.left;
+                let height = rect.bottom - rect.top;
+                let left = (rect.left - shift).max(4);
+                SetWindowPos(
+                    window,
+                    std::ptr::null_mut(),
+                    left,
+                    rect.top,
+                    width,
+                    height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                record_applied(
+                    window,
+                    RECT {
+                        left,
+                        top: rect.top,
+                        right: left + width,
+                        bottom: rect.top + height,
+                    },
+                );
+            }
+        }
+        start = end;
+    }
+}
+
 /// Keep a sibling shifted by a wider translated label inside the parent's
 /// usable right edge.  Buttons keep their box width and give up horizontal
 /// displacement (a later right-aligned fit can grow them left).  Content
@@ -843,5 +942,20 @@ mod tests {
             clamp_shifted_control("combobox", control, 80, 108, 240),
             (108, 80)
         );
+    }
+
+    #[test]
+    fn button_row_preserves_spacing_when_right_button_is_anchored() {
+        let row = [rect(485, 567), rect(573, 657), rect(653, 730)];
+        assert_eq!(button_row_shifts(&row, 6), vec![10, 10, 0]);
+        let spaced = [rect(485, 567), rect(573, 657), rect(663, 740)];
+        assert_eq!(button_row_shifts(&spaced, 6), vec![0, 0, 0]);
+        let separated = [
+            rect(313, 390),
+            rect(475, 557),
+            rect(563, 647),
+            rect(653, 730),
+        ];
+        assert_eq!(button_row_shifts(&separated, 6), vec![0, 0, 0, 0]);
     }
 }
