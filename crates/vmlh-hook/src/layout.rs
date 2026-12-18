@@ -117,6 +117,7 @@ pub unsafe fn run_now(dialog: HWND) {
     normalize_button_rows(dialog);
     align_checkbox_columns(dialog);
     align_dropdown_groups(dialog);
+    align_right_button_columns(dialog);
     normalize_dropdown_button_gaps(dialog);
     // A resized Static/Button can leave glyph pixels behind in the area the
     // control no longer covers.  Invalidate the whole dialog once at the end of
@@ -866,6 +867,141 @@ unsafe fn align_dropdown_groups(dialog: HWND) {
     }
 }
 
+/// Geometry for a right-aligned vertical command-button column: a shared right
+/// edge (median of the current edges, ignoring one pushed-outlier button) and
+/// the widest caption box so every button also shares its left edge.
+fn right_button_stack_geometry(rects: &[RECT]) -> Option<(i32, i32)> {
+    if rects.len() < 2 {
+        return None;
+    }
+    let mut rights: Vec<i32> = rects.iter().map(|rect| rect.right).collect();
+    rights.sort_unstable();
+    let right = rights[(rights.len() - 1) / 2];
+    let width = rects
+        .iter()
+        .map(|rect| (rect.right - rect.left).max(1))
+        .max()?;
+    Some((right, width))
+}
+
+/// Align vertically stacked right-side command buttons that live in the same
+/// GroupBox. VMware's Virtual Network Editor has equal-width "Automatic
+/// Settings...", "NAT Settings..." and "DHCP Settings..." buttons; translated
+/// captions otherwise shrink and shift each one independently.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ButtonGroupKey {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+unsafe fn align_right_button_columns(dialog: HWND) {
+    type ButtonStack = Vec<(HWND, RECT)>;
+    let mut groups: HashMap<ButtonGroupKey, ButtonStack> = HashMap::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            let style = GetWindowLongW(child, GWL_STYLE);
+            if is_command_button(&class, style) {
+                let rect = window_rect_in_parent(child, dialog);
+                if rect.right > rect.left && rect.bottom > rect.top {
+                    if let Some(group) = group_bounds(dialog, child, rect) {
+                        groups
+                            .entry(ButtonGroupKey {
+                                left: group.left,
+                                top: group.top,
+                                right: group.right,
+                                bottom: group.bottom,
+                            })
+                            .or_default()
+                            .push((child, rect));
+                    }
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    for (_group, mut stack) in groups {
+        if stack.len() < 2 {
+            continue;
+        }
+        stack.sort_by_key(|(_, rect)| (rect.top, rect.left));
+        let mut start = 0usize;
+        while start < stack.len() {
+            let mut end = start + 1;
+            let mut rights = vec![stack[start].1.right];
+            let mut min_width = stack[start].1.right - stack[start].1.left;
+            let mut max_width = min_width;
+            while end < stack.len() {
+                let previous = stack[end - 1].1;
+                let current = stack[end].1;
+                if current.top < previous.bottom {
+                    break;
+                }
+                let width = current.right - current.left;
+                let next_min = min_width.min(width);
+                let next_max = max_width.max(width);
+                if next_max > next_min * 3 / 2 {
+                    break;
+                }
+                rights.push(current.right);
+                let mut sorted = rights.clone();
+                sorted.sort_unstable();
+                let right = sorted[(sorted.len() - 1) / 2];
+                if (current.right - right).abs() > 24 {
+                    break;
+                }
+                min_width = next_min;
+                max_width = next_max;
+                end += 1;
+            }
+            if end - start >= 2 {
+                let rects: Vec<RECT> = stack[start..end].iter().map(|(_, rect)| *rect).collect();
+                if let Some((right, width)) = right_button_stack_geometry(&rects) {
+                    let left = right - width;
+                    for (window, rect) in &stack[start..end] {
+                        if rect.left == left && rect.right - rect.left == width {
+                            continue;
+                        }
+                        let height = rect.bottom - rect.top;
+                        SetWindowPos(
+                            *window,
+                            std::ptr::null_mut(),
+                            left,
+                            rect.top,
+                            width,
+                            height,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                        record_applied(
+                            *window,
+                            RECT {
+                                left,
+                                top: rect.top,
+                                right: left + width,
+                                bottom: rect.top + height,
+                            },
+                        );
+                    }
+                }
+            }
+            start = end;
+        }
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            align_right_button_columns(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
 const CONTROL_ROW_MIN_GAP: i32 = 6;
 
 /// Return the reduced ComboBox width needed to keep a minimum gap before a
@@ -1382,5 +1518,32 @@ mod tests {
         assert_eq!(dropdown_width_for_button_gap(bridged_to, 1476), Some(371));
         assert_eq!(dropdown_width_for_button_gap(rect(1099, 1470), 1476), None);
         assert_eq!(dropdown_width_for_button_gap(rect(1099, 1140), 1125), None);
+    }
+
+    #[test]
+    fn right_button_column_uses_median_edge_and_widest_caption() {
+        let automatic = RECT {
+            top: 0,
+            bottom: 22,
+            ..rect(1476, 1567)
+        };
+        let nat = RECT {
+            top: 28,
+            bottom: 50,
+            ..rect(1465, 1558)
+        };
+        let dhcp = RECT {
+            top: 124,
+            bottom: 146,
+            ..rect(1456, 1557)
+        };
+        assert_eq!(
+            right_button_stack_geometry(&[automatic, nat, dhcp]),
+            Some((1558, 101))
+        );
+        assert_eq!(
+            dropdown_width_for_button_gap(rect(1099, 1472), 1457),
+            Some(352)
+        );
     }
 }
