@@ -115,6 +115,7 @@ pub unsafe fn run_now(dialog: HWND) {
     crate::font_fallback::apply_dialog(dialog);
     expand_dialog(dialog);
     normalize_button_rows(dialog);
+    align_dropdown_groups(dialog);
     // A resized Static/Button can leave glyph pixels behind in the area the
     // control no longer covers.  Invalidate the whole dialog once at the end of
     // the deferred pass so those stale pixels are erased without a synchronous
@@ -172,7 +173,11 @@ pub unsafe fn fit_control(window: HWND) {
         return;
     }
     let text = &text[..copied as usize];
-    if !contains_cjk(text) {
+    // Global font substitution also widens captions that contain only Latin
+    // text (for example the guest-OS category radio buttons).  Buttons and
+    // radios must therefore be measured even without a CJK character.  Long
+    // Static paragraphs still enter only through the CJK path.
+    if !contains_cjk(text) && !is_button_like(&lower) {
         return;
     }
     let parent = GetParent(window);
@@ -629,6 +634,121 @@ fn button_row_shifts(rects: &[RECT], min_gap: i32) -> Vec<i32> {
     shifts
 }
 
+const DROPDOWN_STACK_MAX_GAP: i32 = 48;
+
+fn are_stacked_dropdowns(upper: RECT, lower: RECT) -> bool {
+    let upper_width = (upper.right - upper.left).max(1);
+    let lower_width = (lower.right - lower.left).max(1);
+    let vertical_gap = lower.top - upper.top;
+    if !(1..=DROPDOWN_STACK_MAX_GAP).contains(&vertical_gap) {
+        return false;
+    }
+    let tolerance = (upper_width.max(lower_width) / 3).max(32);
+    (lower.left - upper.left).abs() <= tolerance
+}
+
+/// Return the shared left edge and width for a vertical stack of dropdowns.
+/// The leftmost edge stays clear of every neighbouring label; the shared
+/// width is the widest current control that still fits before the container's
+/// usable right boundary.
+fn dropdown_alignment(rects: &[RECT], allowed_right: i32) -> Option<(i32, i32)> {
+    if rects.len() < 2 {
+        return None;
+    }
+    let left = rects.iter().map(|rect| rect.left).max()?;
+    let widest = rects
+        .iter()
+        .map(|rect| (rect.right - rect.left).max(1))
+        .max()?;
+    let width = widest.min(allowed_right - left).max(1);
+    Some((left, width))
+}
+
+/// Align consecutive dropdown rows sharing a column.  VMware's processor and
+/// process-priority pages put a wider translated label before the second
+/// ComboBox; without alignment the two dropdowns become diagonally staggered.
+unsafe fn align_dropdown_groups(dialog: HWND) {
+    let mut dropdowns: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            if class.contains("combobox") {
+                let rect = window_rect_in_parent(child, dialog);
+                if rect.right > rect.left && rect.bottom > rect.top {
+                    dropdowns.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    dropdowns.sort_by_key(|(_, rect)| (rect.top, rect.left));
+    let mut start = 0usize;
+    while start < dropdowns.len() {
+        let mut end = start + 1;
+        while end < dropdowns.len() && are_stacked_dropdowns(dropdowns[end - 1].1, dropdowns[end].1)
+        {
+            end += 1;
+        }
+        if end - start >= 2 {
+            let mut client: RECT = std::mem::zeroed();
+            if GetClientRect(dialog, &mut client) != 0 {
+                let mut allowed_right = client.right - 4;
+                for (window, rect) in &dropdowns[start..end] {
+                    let mut bound = allowed_right;
+                    if let Some(group) = group_bounds(dialog, *window, *rect) {
+                        bound = bound.min(group.right - 4);
+                    }
+                    allowed_right = allowed_right.min(bound);
+                }
+                let rects: Vec<RECT> = dropdowns[start..end]
+                    .iter()
+                    .map(|(_, rect)| *rect)
+                    .collect();
+                if let Some((left, width)) = dropdown_alignment(&rects, allowed_right) {
+                    for (window, rect) in &dropdowns[start..end] {
+                        let height = rect.bottom - rect.top;
+                        if (rect.left - left).abs() <= 1
+                            && ((rect.right - rect.left) - width).abs() <= 1
+                        {
+                            continue;
+                        }
+                        SetWindowPos(
+                            *window,
+                            std::ptr::null_mut(),
+                            left,
+                            rect.top,
+                            width,
+                            height,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                        record_applied(
+                            *window,
+                            RECT {
+                                left,
+                                top: rect.top,
+                                right: left + width,
+                                bottom: rect.top + height,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        start = end;
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            align_dropdown_groups(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
 /// Restore spacing between right-aligned command buttons after the per-control
 /// fit pass.  A button widened/clamped on the right must not slide over the
 /// "下一步"/"完成" button immediately to its left.
@@ -957,5 +1077,27 @@ mod tests {
             rect(653, 730),
         ];
         assert_eq!(button_row_shifts(&separated, 6), vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn stacked_dropdowns_share_left_edge_and_width() {
+        let processors = [rect(707, 794), rect(721, 808)];
+        assert_eq!(dropdown_alignment(&processors, 848), Some((721, 87)));
+        let priorities = [rect(638, 840), rect(652, 849)];
+        assert_eq!(dropdown_alignment(&priorities, 849), Some((652, 197)));
+        let upper = rect(638, 840);
+        let lower = RECT {
+            top: 28,
+            bottom: 47,
+            ..rect(652, 849)
+        };
+        let distant = RECT {
+            top: 113,
+            bottom: 134,
+            ..rect(621, 854)
+        };
+        assert!(are_stacked_dropdowns(upper, lower));
+        assert!(!are_stacked_dropdowns(lower, distant));
+        assert!(!are_stacked_dropdowns(upper, RECT { ..upper }));
     }
 }
