@@ -9,7 +9,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use minhook::MinHook;
-use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowLongW, GWL_STYLE};
 
 use crate::text_bridge;
 
@@ -18,6 +18,9 @@ const CB_INSERTSTRING: u32 = 0x014A;
 const CB_FINDSTRING: u32 = 0x014C;
 const CB_SELECTSTRING: u32 = 0x014D;
 const CB_FINDSTRINGEXACT: u32 = 0x0158;
+const CBS_OWNERDRAWFIXED: i32 = 0x0010;
+const CBS_OWNERDRAWVARIABLE: i32 = 0x0020;
+const CBS_HASSTRINGS: i32 = 0x0200;
 
 static ORIGINAL_SEND_MESSAGE_W: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_SEND_MESSAGE_A: AtomicUsize = AtomicUsize::new(0);
@@ -46,6 +49,11 @@ pub unsafe fn install() -> usize {
     installed
 }
 
+fn combo_items_are_strings(style: i32) -> bool {
+    let owner_drawn = style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE) != 0;
+    !owner_drawn || style & CBS_HASSTRINGS != 0
+}
+
 unsafe fn is_combo(window: *mut c_void) -> bool {
     if window.is_null() {
         return false;
@@ -55,9 +63,8 @@ unsafe fn is_combo(window: *mut c_void) -> bool {
     if length <= 0 {
         return false;
     }
-    String::from_utf16_lossy(&buffer[..length as usize])
-        .to_ascii_lowercase()
-        .contains("combobox")
+    let class = String::from_utf16_lossy(&buffer[..length as usize]).to_ascii_lowercase();
+    class.contains("combobox") && combo_items_are_strings(GetWindowLongW(window, GWL_STYLE))
 }
 
 fn is_combo_text_message(message: u32) -> bool {
@@ -103,4 +110,21 @@ unsafe extern "system" fn send_message_a(
         }
     }
     original(window, message, wparam, lparam)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owner_drawn_combos_without_strings_are_excluded() {
+        assert!(combo_items_are_strings(0x0003));
+        assert!(combo_items_are_strings(0x0003 | CBS_HASSTRINGS));
+        assert!(!combo_items_are_strings(0x0003 | CBS_OWNERDRAWFIXED));
+        assert!(!combo_items_are_strings(0x0003 | CBS_OWNERDRAWVARIABLE));
+        assert!(combo_items_are_strings(
+            0x0003 | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS
+        ));
+        assert!(combo_items_are_strings(0x5003_0203));
+    }
 }

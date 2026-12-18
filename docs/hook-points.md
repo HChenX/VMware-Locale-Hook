@@ -23,7 +23,7 @@
 | `MessageBoxW` | 正文与标题；模态期间不做字体/布局修改 |
 | `ModifyMenuW`、`InsertMenuW`、`AppendMenuW`、`InsertMenuItemW`、`SetMenuItemInfoW`、`LoadMenuW` | 菜单项插入/加载时翻译，Windows 自行按中文宽度计算菜单 |
 | `DrawTextW/Ex`、`TextOutW`、`ExtTextOutW` | 硬编码文本的兜底；只替换文本，绝不修改 RECT、字号或字宽 |
-| `SendMessageW/A`（ComboBox 文本项消息） | `CB_ADDSTRING` / `CB_INSERTSTRING` 时翻译项文本，`CB_FINDSTRING` / `CB_SELECTSTRING` / `CB_FINDSTRINGEXACT` 时同步翻译查找串；只处理类名含 `ComboBox` 的窗口。系统 `ComboLBox` 下拉列表不走已 Hook 的 GDI 导出，需在消息边界翻译 |
+| `SendMessageW/A`（ComboBox 文本项消息） | `CB_ADDSTRING` / `CB_INSERTSTRING` 时翻译项文本，`CB_FINDSTRING` / `CB_SELECTSTRING` / `CB_FINDSTRINGEXACT` 时同步翻译查找串；只处理类名含 `ComboBox` 的窗口。Owner-drawn（`CBS_OWNERDRAWFIXED` / `CBS_OWNERDRAWVARIABLE`）且未设置 `CBS_HASSTRINGS` 的控件中 `lParam` 是应用自定义数据而非字符串指针，直接跳过以避免解引用崩溃。系统 `ComboLBox` 下拉列表不走已 Hook 的 GDI 导出，需在消息边界翻译 |
 
 对话框模板里的文本不经过 `SetWindowText`，由对话框激活后的控件遍历翻译（Static/Button/SysLink）。
 
@@ -41,6 +41,7 @@
 - 标准控件按真实字体测量：右对齐标签向左扩展，超宽文本换行并下移后续控件，对话框限制在工作区。全局字体替换也会撑宽纯拉丁字母的按钮/单选项（如选择客户机操作系统的 `Microsoft Windows(W)` 等），所以按钮类即便不含 CJK 也参与测量与扩宽。
 - 同排控件被更宽的译文向右推移后，按父窗口客户区/所属 GroupBox 的可用右边界钳制：按钮保留宽度并回退位移，ComboBox、Edit、DateTimePicker 等保留左侧间距并最多收缩到原宽度的 2/3（不低于 48px），避免右边框和下拉箭头被裁掉。右对齐按钮（含 `CNoFlickerButton`）以可用右边界为锚向左扩展。
 - 布局收尾时对右对齐的命令按钮行（`Button` 的 `BS_PUSHBUTTON` / `BS_DEFPUSHBUTTON` 与 `CNoFlickerButton`）从右向左补足至少 6px 的横向间距：最右按钮贴住可用右边界，左边相邻的“上一步/下一步/完成”等按钮同步左移，避免被更宽的邻居挤压或覆盖。
+- 按钮行分组允许最多 4px 的顶边误差；行内随后按 `rect.left` 重新排序，再确定最右按钮与左移量，避免顶边略有高低时把顺序排反。
 - 布局收尾时还将同一父页面内纵向连续、横向同列的 ComboBox 成组对齐：共享左边缘取组内最大左边界（左侧避开所有标签），共享宽度取组内最大宽度并限制在父客户区/所属 GroupBox 的可用右边界内。高级设置的进程优先级两个下拉框、处理器数量的两个下拉框因此等宽且左右边缘一致。
 - Static 与 GroupBox 在 Win32 中是兄弟窗口；换行宽度会收窄到所属 GroupBox 内部，避免最后一个字
   画到分组框外。

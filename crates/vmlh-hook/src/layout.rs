@@ -612,6 +612,10 @@ fn is_command_button(class: &str, style: i32) -> bool {
     class == "cnoflickerbutton" || (class == "button" && matches!(style & BS_TYPEMASK, 0 | 1))
 }
 
+fn sort_row_left_to_right<T>(row: &mut [(T, RECT)]) {
+    row.sort_by_key(|(_, rect)| rect.left);
+}
+
 /// Compute leftward shifts for the contiguous right-aligned command-button
 /// row.  The rightmost button is already anchored at the usable right edge;
 /// moving earlier buttons left keeps the template's spacing instead of
@@ -783,6 +787,13 @@ unsafe fn normalize_button_rows(dialog: HWND) {
         let mut end = start + 1;
         while end < buttons.len() && (buttons[end].1.top - top).abs() <= 4 {
             end += 1;
+        }
+        if end - start >= 2 {
+            // The row grouping tolerates a few pixels of vertical jitter, so
+            // sorting by (top, left) does not guarantee left-to-right order.
+            // Reorder the completed row before choosing its rightmost button
+            // and computing leftward shifts.
+            sort_row_left_to_right(&mut buttons[start..end]);
         }
         if end - start >= 2 && buttons[end - 1].1.right >= client.right - 48 {
             let rects: Vec<RECT> = buttons[start..end].iter().map(|(_, rect)| *rect).collect();
@@ -1099,5 +1110,43 @@ mod tests {
         assert!(are_stacked_dropdowns(upper, lower));
         assert!(!are_stacked_dropdowns(lower, distant));
         assert!(!are_stacked_dropdowns(upper, RECT { ..upper }));
+    }
+
+    #[test]
+    fn button_row_with_vertical_jitter_is_sorted_left_to_right() {
+        let mut row = [
+            (
+                0,
+                RECT {
+                    top: 100,
+                    bottom: 121,
+                    ..rect(653, 730)
+                },
+            ),
+            (
+                1,
+                RECT {
+                    top: 102,
+                    bottom: 123,
+                    ..rect(565, 649)
+                },
+            ),
+            (
+                2,
+                RECT {
+                    top: 101,
+                    bottom: 122,
+                    ..rect(479, 561)
+                },
+            ),
+        ];
+        row.sort_by_key(|(_, rect)| (rect.top, rect.left));
+        assert_eq!(row[0].0, 0);
+        sort_row_left_to_right(&mut row);
+        assert_eq!(
+            row.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![2, 1, 0]
+        );
+        assert_eq!(row.last().unwrap().1.right, 730);
     }
 }
