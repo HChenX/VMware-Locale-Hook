@@ -79,25 +79,28 @@ def converted_terms(converter) -> list[tuple[str, str]]:
     return pairs
 
 
-def main() -> int:
-    import opencc
-
-    converter = opencc.OpenCC("s2twp")
-    terms = converted_terms(converter)
-    source_dir = ROOT / "packs" / "zh_CN" / "strings"
-    target_dir = ROOT / "packs" / "zh_TW" / "strings"
-    target_dir.mkdir(parents=True, exist_ok=True)
+def load_preserved(target_dir: Path) -> dict[str, dict]:
     preserved: dict[str, dict] = {}
-    for path in sorted(target_dir.glob("*.jsonl")):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            entry = json.loads(line)
-            if entry.get("status") == "reviewed":
-                preserved[entry["key"]] = entry
-    for old in target_dir.glob("*.jsonl"):
-        old.unlink()
+    if target_dir.exists():
+        for path in sorted(target_dir.glob("*.jsonl")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                entry = json.loads(line)
+                if entry.get("status") == "reviewed":
+                    preserved[entry["key"]] = entry
+    return preserved
+
+
+def render_pack(
+    source_dir: Path,
+    preserved: dict[str, dict],
+    converter,
+    terms: list[tuple[str, str]],
+) -> tuple[dict[str, str], int, int]:
+    """Render all target files in memory; never touches target_dir."""
+    rendered: dict[str, str] = {}
     count = 0
     preserved_count = 0
     for path in sorted(source_dir.glob("*.jsonl")):
@@ -128,11 +131,34 @@ def main() -> int:
             entry["status"] = "converted-official"
             entry["note"] = "derived from official 17.6.4 zh_CN with OpenCC s2twp; not independently reviewed"
             records.append(entry)
-        (target_dir / path.name).write_text(
-            "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
-            encoding="utf-8",
+        rendered[path.name] = (
+            "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n"
         )
         count += len(records)
+    return rendered, count, preserved_count
+
+
+def write_pack(target_dir: Path, rendered: dict[str, str]) -> None:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for old in target_dir.glob("*.jsonl"):
+        old.unlink()
+    for name, text in rendered.items():
+        (target_dir / name).write_text(text, encoding="utf-8")
+
+
+def main() -> int:
+    import opencc
+
+    converter = opencc.OpenCC("s2twp")
+    terms = converted_terms(converter)
+    source_dir = ROOT / "packs" / "zh_CN" / "strings"
+    target_dir = ROOT / "packs" / "zh_TW" / "strings"
+    preserved = load_preserved(target_dir)
+    # render_pack validates every reviewed source before target_dir is touched.
+    rendered, count, preserved_count = render_pack(
+        source_dir, preserved, converter, terms
+    )
+    write_pack(target_dir, rendered)
     print(
         f"converted {count} entries ({preserved_count} reviewed preserved) -> {target_dir}"
     )
