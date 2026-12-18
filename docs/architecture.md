@@ -44,7 +44,7 @@ vmware.exe ──► CreateFileW(.../messages/<tag>/vmware.vmsg)│
 | `font_fallback.rs` | 逐控件替换 CJK 字体；配合 WH_CBT 钩子在对话框激活后处理模板文本 |
 | `font_substitute.rs` | 全局替换 `CreateFontIndirectW` 的拉丁 UI face、`GetStockObject` 的 `SYSTEM_FONT`/`DEFAULT_GUI_FONT`，以及 `VMwareStaticLink` 自建字体 |
 | `layout.rs` | 延迟布局：按真实字体测量、换行增高、移动后续控件、限制对话框尺寸 |
-| `window_registry.rs` | 发现复合（外层 #32770 + 内嵌 #32770）向导页，必要时裁剪并置底 |
+| `window_registry.rs` | 发现复合（外层 #32770 + 真正 `WS_CHILD` 内嵌 #32770）向导页，必要时裁剪并置底；拥有 owner 的顶层弹出对话框（如 DHCP 设置）不参与该修复，保留屏幕坐标与正常 Z-order |
 | `internal_hooks.rs` | 按导出名观察 `NtUserShowWindow` / `NtUserSetWindowPos` / `NtUserMoveWindow`，补齐经 win32u 直接调用的路径 |
 | `controls.rs` | 窗口创建/显示/移动后调度一次修复；不在此处同步重绘 |
 | `font_util.rs` | UTF-16、CJK 检测、字体名等公共辅助 |
