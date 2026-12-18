@@ -68,6 +68,10 @@ VMware 使用 printf 风格格式参数：
 
 `vmlh check` 与 `scripts/audit.py` 比较的是“参数索引 → 类型”的映射，而不是逐字符比较。
 
+> `vmlh check` 会把当前 VMware 二进制已不再引用的旧键列为 warning。语言包为兼容旧版保留的历史
+> 条目（26H2 上为 71 条）属于预期警告，不计入漏译；是否补齐以 `vmlh check --require-coverage`
+> 的 `missing` 计数为准。`scripts/audit.py --strict` 不检查这类历史键。
+
 ## 菜单与快捷键
 
 - 英文 `&File` 对应中文 `文件(&F)`：把助记字母放进半角括号追加到词尾；

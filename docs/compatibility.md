@@ -4,17 +4,26 @@
 
 - 简体中文优先使用 VMware Workstation 17.6.4 官方 `vmware.vmsg`（7294 个 key）；
   官方 `vmui-zh_CN.dll` / `vmappsdk-zh_CN.dll` 的菜单、对话框、字符串表在构建期提取。
-- 以 VMware Workstation 26.0.1 的英文参考（6912 个 key，其中 6907 个有非空英文原文）为准：
+- 当前语言包已按 VMware Workstation **26H2（26.5.0 build 25993741）** 校对：从本机安装的
+  80 个 exe/dll 提取 6873 个英文 key，其中 **6868** 个有非空英文原文；10 个 key 存在跨模块
+  冲突变体（格式检查已接受任一来源变体）。
+- 以 26H2 的 6868 个非空英文 key 为准，两个语言包的 `catalog` 均覆盖 **6868 / 6868**；
+  `vmlh build` 报告 `missingReferenceKeys: 0`。相对 17.6.4 阶段补齐 32 条漏译、同步 61 条
+  英文源文更新，并更新 6 条旧译文。`scripts/audit.py --strict` 对两个语言包均为
+  **0 error / 0 warning**。
 
-| 类别 | 条数 | 说明 |
-|---|---|---|
-| `imported-official` | 6715 | 官方译文与当前英文完全匹配（占 97.2%） |
-| 官方修正 | 30 | 格式说明符、当前英文语义或助记符不一致，见 `official-overrides.jsonl` |
-| 人工翻译 | 162 | 17.6.4 没有这些 key，见 `catalog-manual.jsonl` |
-| UI 资源条目 | 184 | `channel: "ui"`，只进入运行时文本桥 |
+| 类别 | zh_CN 条数 | 说明 |
+|---|---:|---|
+| `catalog` · `imported-official` | 6709 | 与官方 17.6.4 中文译文逐字一致；部分条目仅同步英文源文 |
+| `catalog` · `reviewed` | 230 | 194 条人工翻译（含 26H2 新增 32 条）+ 36 条官方译文修正（含随 26H2 更新 6 条） |
+| `ui` · `imported-official` | 88 | `channel: "ui"`，只进入运行时文本桥 |
+| `ui` · `reviewed` | 96 | `channel: "ui"`，只进入运行时文本桥 |
+| **合计** | **7123** | `catalog` 6939 条进入 `vmware.vmsg`；`ui` 184 条只进文本桥 |
 
-合计 7091 条；`scripts/audit.py --strict` 为 **0 error / 0 warning**。
-繁体中文 7091 条与之一一对应，同样为 0 error / 0 warning。
+- `vmware.vmsg` 中另有 71 条 26H2 已不再引用的历史条目，保留用于旧版本兼容。它们不计入
+  6868 的覆盖；`vmlh check --require-coverage` 报告 **0 missing / 0 errors / 71 unknown-key
+  warnings**，`vmlh build` 报告 `unknownKeys: 71`。因此 26H2 上的 `--strict` 会因这些历史键
+  失败，覆盖率判断以 `missing` 计数和 `scripts/audit.py --strict` 为准。
 
 - 官方 DLL 不进入安装产物；运行时仍按英文源文本映射，不使用资源 ID。
 - 安装目录在运行前后的文件哈希保持一致（`scripts/smoke.ps1` 会校验）。
@@ -33,11 +42,13 @@
 
 ## 已验证环境
 
-- VMware Workstation 25H2（25.0.0.24995812）：`vmware.exe` 是 **32 位**，`x64\vmware-vmx.exe` 是 64 位；
-- VMware Workstation 26.0.1.25688693：`vmware.exe` 是 64 位；
+- VMware Workstation 25H2（25.0.0.24995812）：`vmware.exe` 是 **32 位**，`x64\vmware-vmx.exe` 是 64 位；运行时已验证；
+- VMware Workstation 26.0.1.25688693：`vmware.exe` 是 64 位；运行时已验证；
+- VMware Workstation 26H2（26.5.0 build 25993741，Windows x64）：已完成英文参考提取、语言目录
+  静态校对与 `vmlh build`；**Hook 运行时加载尚未在该版本实机验证**；
 - Windows 11 26100（x64），系统代码页 GBK。
 
-在该环境下已验证：
+在 25H2 / 26.0.1 环境下已完成以下运行时验证（不含 26H2）：
 
 - `vmlh-run.exe`（x64）检测到 32 位 `vmware.exe` 后会转交 `vmlh-run32.exe`，日志依次出现
   `delegating to ...\vmlh-run32.exe` 与 `hook injected into pid ...`；
@@ -50,9 +61,8 @@
 - 缺少 `vmui-<locale>.dll` / `vmappsdk-<locale>.dll` 不阻止启动；
 - Hook 日志出现 `redirect_create_file`，VMware 日志显示 `Msg_SetLocaleEx ... UserLocale=zh_CN`；
 - 安装目录 `messages` 文件哈希在运行前后一致；
-- `vmlh self-test` 用同一套“参数索引 → 类型”语义校验 VMware 自带的官方语言目录：es / fr / ja
-  各 7073 条，与英文参考比对 6834 条，其中 es 2 条、fr 7 条、ja 2 条格式参数不匹配（官方译文自身的问题，
-  与本工具无关）。
+- `vmlh self-test` 对 26H2 自带的官方语言目录做同样校验：es / fr / ja 各 7055 条，与英文参考
+  比对 6796 条，其中 es 2 条、fr 8 条、ja 2 条格式参数不匹配（官方译文自身的问题，与本工具无关）。
 
 界面层面的验证点：
 
@@ -76,9 +86,10 @@ WER 记录与汉化注入时完全一致（`vmware.exe`，`0xc0000409`，BEX64�
 
 ## 繁体中文的状态
 
-`zh_TW` 由官方 `zh_CN` 经 OpenCC `s2twp` 派生并套用台湾术语表（虚拟机 → 虛擬機器、
-客户机 → 客體、数据存储 → 資料存放區、清单 → 詳細目錄、首选项 → 偏好設定），状态为
-`converted-official`。审计已是 0 error / 0 warning，但仍保留了若干大陆用语（如“配置”“訪問”“單擊”），
+`zh_TW` 由 `zh_CN` 经 OpenCC `s2twp` 派生并套用台湾术语表（虚拟机 → 虛擬機器、
+客户机 → 客體、数据存储 → 資料存放區、清单 → 詳細目錄、首选项 → 偏好設定），并同步本次
+26H2 的增量更新，状态仍为 `converted-official`。审计已是 0 error / 0 warning，但仍保留了
+若干大陆用语（如“配置”“訪問”“單擊”），
 **未做逐条人工审校**，不能当作人工审校过的语言包发布。
 
 ## 其他版本与降级
