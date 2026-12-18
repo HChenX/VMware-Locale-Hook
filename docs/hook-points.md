@@ -60,6 +60,9 @@
   （32 位 VMware 启动的 `x64\vmware-vmx.exe` 会被跳过，日志记录 `inject_skip_bitness`）。
 - UI profile：`vmware.exe`、`vmnetcfg.exe`、`vmware-tray.exe`、`vmware-kvm.exe`、
   `vmware-remotemks.exe`，安装全部 Hook；安装目录下的其他 exe 为 file-only profile。
+- 虚拟网络编辑器的“更改设置”由 `vmnetcfg.exe` 调用 `ShellExecuteExW("runas", ...)` 触发 UAC。
+  未提权的 `vmnetcfg.exe` 会把这个请求重定向到 `vmlh-run.exe --vmnetcfg`；UAC 提升的是启动器，
+  启动器再用管理员令牌启动同架构的 `vmnetcfg.exe` 并注入 Hook（高完整性到高完整性）。提权后的进程不再重定向，避免递归。
 - 注入使用 `CREATE_SUSPENDED` + `CreateRemoteThread(LoadLibraryW)`；调用方没有要求挂起时，
   注入结束后恢复线程，失败同样恢复并记录。
 

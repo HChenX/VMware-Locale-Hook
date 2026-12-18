@@ -23,6 +23,7 @@ mod child;
 mod combo;
 mod controls;
 mod dialogs;
+mod elevation;
 mod font_fallback;
 mod font_substitute;
 mod font_util;
@@ -236,7 +237,10 @@ unsafe fn initialize(module: HMODULE) {
     } else {
         0
     };
-    let child_hook = child::install(&hook_path) as usize;
+    let mut child_hook = child::install(&hook_path) as usize;
+    if current_process_name().eq_ignore_ascii_case("vmnetcfg.exe") {
+        child_hook += elevation::install();
+    }
     installed += text_hooks
         + bridge_hooks
         + dialog_hooks

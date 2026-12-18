@@ -62,6 +62,7 @@ struct LaunchOptions {
     install_dir: Option<PathBuf>,
     catalog: Option<PathBuf>,
     legacy_ja: bool,
+    vmnetcfg: bool,
     vmware_args: Vec<String>,
 }
 
@@ -132,6 +133,7 @@ pub fn run_from_args(args: Vec<OsString>) -> Result<i32> {
                 options.catalog = Some(PathBuf::from(take_value(&args, &mut index, "--catalog")?));
             }
             "--legacy-ja" => options.legacy_ja = true,
+            "--vmnetcfg" => options.vmnetcfg = true,
             "--help" | "-h" => {
                 println!("{}", usage());
                 return Ok(0);
@@ -151,6 +153,7 @@ pub fn usage() -> String {
         "  --reference <file>   English reference snapshot (coverage report)",
         "  --catalog <file>     use a prebuilt .vmsg instead of composing packs",
         "  --legacy-ja          temporarily redirect vmui/vmappsdk to the ja satellites",
+        "  --vmnetcfg           launch Virtual Network Editor instead of Workstation",
         "  --install-dir <dir>  override the detected VMware installation",
         "",
         "With no options the launcher uses the packs shipped next to it and the",
@@ -203,15 +206,20 @@ fn launch(options: LaunchOptions, raw_args: &[OsString]) -> Result<i32> {
         .or_else(|| config.install_dir.clone())
         .or_else(detect_install_dir)
         .context("VMware Workstation was not found; pass --install-dir")?;
-    let vmware = install_dir.join("vmware.exe");
-    if !vmware.is_file() {
-        bail!("{} does not exist", vmware.display());
+    let target_name = if options.vmnetcfg {
+        "vmnetcfg.exe"
+    } else {
+        "vmware.exe"
+    };
+    let target = install_dir.join(target_name);
+    if !target.is_file() {
+        bail!("{} does not exist", target.display());
     }
 
     // A process can only inject a DLL of its own architecture. Workstation 25H2
     // ships a 32-bit vmware.exe, so a 64-bit launcher hands over to the 32-bit
     // one (and vice versa) before doing any work.
-    if let Some(runner) = delegated_runner(&vmware)? {
+    if let Some(runner) = delegated_runner(&target)? {
         return delegate(&runner, raw_args);
     }
 
@@ -234,14 +242,20 @@ fn launch(options: LaunchOptions, raw_args: &[OsString]) -> Result<i32> {
     let hook_dll = find_hook_dll()?;
     write_sidecars(&hook_dll, &prepared, &install_dir)?;
     log_event(&format!(
-        "launch locale={} catalog={} version={}",
+        "launch target={} locale={} catalog={} version={}",
+        target_name,
         prepared.locale,
         prepared.catalog.display(),
         product_version()
     ));
 
     let parameters = build_parameters(&prepared.locale, &options.vmware_args);
-    let process = start_vmware(&vmware, &parameters)?;
+    let working_dir = if options.vmnetcfg {
+        install_dir.clone()
+    } else {
+        runtime_dir()
+    };
+    let process = start_target(&target, &parameters, &working_dir)?;
     match unsafe { inject(process, &hook_dll) } {
         Ok(()) => log_event(&format!("hook injected into pid {}", process_pid(process))),
         Err(error) => log_event(&format!(
@@ -497,8 +511,8 @@ fn quote(value: &str) -> String {
     }
 }
 
-fn start_vmware(vmware: &Path, parameters: &str) -> Result<HANDLE> {
-    let file: Vec<u16> = vmware
+fn start_target(target: &Path, parameters: &str, working_dir: &Path) -> Result<HANDLE> {
+    let file: Vec<u16> = target
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
@@ -507,7 +521,7 @@ fn start_vmware(vmware: &Path, parameters: &str) -> Result<HANDLE> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let directory: Vec<u16> = runtime_dir()
+    let directory: Vec<u16> = working_dir
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
