@@ -115,6 +115,7 @@ pub unsafe fn run_now(dialog: HWND) {
     crate::font_fallback::apply_dialog(dialog);
     expand_dialog(dialog);
     normalize_button_rows(dialog);
+    align_checkbox_columns(dialog);
     align_dropdown_groups(dialog);
     // A resized Static/Button can leave glyph pixels behind in the area the
     // control no longer covers.  Invalidate the whole dialog once at the end of
@@ -668,6 +669,117 @@ fn dropdown_alignment(rects: &[RECT], allowed_right: i32) -> Option<(i32, i32)> 
     Some((left, width))
 }
 
+// Physical pixels (the Hook runs DPI-aware): 48px covers two checkbox rows
+// at 150% scaling while still separating unrelated groups above/below.
+const CHECKBOX_STACK_MAX_GAP: i32 = 48;
+
+fn is_checkbox_control(class: &str, style: i32) -> bool {
+    class == "button"
+        && matches!(
+            style & BS_TYPEMASK,
+            BS_CHECKBOX | BS_AUTOCHECKBOX | BS_3STATE | BS_AUTO3STATE
+        )
+}
+
+fn are_stacked_checkboxes(upper: RECT, lower: RECT) -> bool {
+    let upper_width = (upper.right - upper.left).max(1);
+    let lower_width = (lower.right - lower.left).max(1);
+    let vertical_gap = lower.top - upper.top;
+    if !(1..=CHECKBOX_STACK_MAX_GAP).contains(&vertical_gap) {
+        return false;
+    }
+    let tolerance = (upper_width.max(lower_width) / 3).max(24);
+    (lower.left - upper.left).abs() <= tolerance
+}
+
+fn checkbox_column_left(rects: &[RECT]) -> Option<i32> {
+    if rects.len() < 2 {
+        return None;
+    }
+    let left = rects.iter().map(|rect| rect.left).max()?;
+    if rects.iter().all(|rect| rect.left == left) {
+        return None;
+    }
+    Some(left)
+}
+
+/// Keep vertically stacked check boxes on one shared left column.  A wider
+/// translated label can push only the first checkbox in a row; the next
+/// checkbox row must follow that shift, including any control beside it.
+unsafe fn align_checkbox_columns(dialog: HWND) {
+    let mut checkboxes: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            let style = GetWindowLongW(child, GWL_STYLE);
+            if is_checkbox_control(&class, style) {
+                let rect = window_rect_in_parent(child, dialog);
+                if rect.right > rect.left && rect.bottom > rect.top {
+                    checkboxes.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    checkboxes.sort_by_key(|(_, rect)| (rect.top, rect.left));
+    let mut start = 0usize;
+    while start < checkboxes.len() {
+        let mut end = start + 1;
+        while end < checkboxes.len()
+            && are_stacked_checkboxes(checkboxes[end - 1].1, checkboxes[end].1)
+        {
+            end += 1;
+        }
+        if end - start >= 2 {
+            let rects: Vec<RECT> = checkboxes[start..end]
+                .iter()
+                .map(|(_, rect)| *rect)
+                .collect();
+            if let Some(left) = checkbox_column_left(&rects) {
+                for (window, rect) in &checkboxes[start..end] {
+                    let shift = left - rect.left;
+                    if shift <= 0 {
+                        continue;
+                    }
+                    let width = rect.right - rect.left;
+                    let height = rect.bottom - rect.top;
+                    SetWindowPos(
+                        *window,
+                        std::ptr::null_mut(),
+                        left,
+                        rect.top,
+                        width,
+                        height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    record_applied(
+                        *window,
+                        RECT {
+                            left,
+                            top: rect.top,
+                            right: left + width,
+                            bottom: rect.top + height,
+                        },
+                    );
+                    shift_following(*window, rect.right, shift);
+                }
+            }
+        }
+        start = end;
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            align_checkbox_columns(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
 /// Align consecutive dropdown rows sharing a column.  VMware's processor and
 /// process-priority pages put a wider translated label before the second
 /// ComboBox; without alignment the two dropdowns become diagonally staggered.
@@ -1148,5 +1260,27 @@ mod tests {
             vec![2, 1, 0]
         );
         assert_eq!(row.last().unwrap().1.right, 730);
+    }
+
+    #[test]
+    fn stacked_checkboxes_share_the_rightmost_left_edge() {
+        let clipboard = rect(539, 621);
+        let file = RECT {
+            top: 23,
+            bottom: 38,
+            ..rect(535, 608)
+        };
+        assert!(are_stacked_checkboxes(clipboard, file));
+        assert_eq!(checkbox_column_left(&[clipboard, file]), Some(539));
+        assert_eq!(
+            checkbox_column_left(&[clipboard, RECT { ..clipboard }]),
+            None
+        );
+        let other = RECT {
+            top: 81,
+            bottom: 96,
+            ..rect(441, 600)
+        };
+        assert!(!are_stacked_checkboxes(file, other));
     }
 }
