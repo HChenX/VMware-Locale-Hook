@@ -36,6 +36,7 @@ vmware.exe ──► CreateFileW(.../messages/<tag>/vmware.vmsg)│
 | `locale_hook.rs` | 修正 `vmnetcfg.exe` 的 `Msg_SetLocale` / `Locale_GetUserLanguage` |
 | `text_bridge.rs` | 按英文源文本查 `text-map.json`，在窗口文本与 GDI 绘制边界翻译；拒绝会破坏格式参数的译文 |
 | `gdi_text.rs` | `DrawTextW/Ex`、`TextOutW`、`ExtTextOutW`：只替换文本，不改调用方 RECT/字号；需要时临时选用 CJK 字体 |
+| `combo.rs` | `SendMessageW/A` 的 `CB_ADDSTRING`、`CB_INSERTSTRING` 及按文本查找/选中消息：翻译旧式 ComboBox 项文本，保持选中状态；覆盖系统 `ComboLBox` 绕过 GDI 绘制 Hook 的下拉列表 |
 | `menu.rs` | 菜单项插入与 `LoadMenuW` 时翻译，让 Windows 用中文文本计算菜单宽度 |
 | `resource.rs` | `LoadStringW/A` 返回的字符串翻译 |
 | `dialogs.rs` | `MessageBoxW` 期间禁止字体/布局修改，避免模态循环里重入 comctl32 |

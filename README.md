@@ -14,7 +14,8 @@ VMware 的数字签名与自动升级。
 - **只改读取路径**：Hook `CreateFileW` / `GetFileAttributesW` / `LoadLibraryExW`，把
   `messages\<locale>\*.vmsg` 的读取重定向到合并后的语言包，不写入安装目录。
 - **覆盖二级界面**：向 `vmnetcfg.exe` 等 UI 子进程注入同一 Hook；用 VMware 内置的英文资源，
-  在 `LoadString`、`MessageBoxW`、窗口文本、菜单和 GDI 绘制边界套用文本桥。
+  在 `LoadString`、`MessageBoxW`、窗口文本、菜单、GDI 绘制边界和旧式 ComboBox 文本项
+  （如首选项 → 优先级）套用文本桥。
 - **中文字形修复**：按控件替换 CJK 字体，并替换忽略 `WM_SETFONT` 的旧控件（`VMwareStaticLink`）
   所用的 `System`/stock 字体，避免方框字。
 - **布局修复**：延迟一次布局，按真实字体测量控件；超宽文本自动换行并下移后续控件，对话框限制在

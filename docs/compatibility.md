@@ -55,7 +55,7 @@
 
 - `vmlh-run.exe`（x64）检测到 32 位 `vmware.exe` 后会转交 `vmlh-run32.exe`，日志依次出现
   `delegating to ...\vmlh-run32.exe` 与 `hook injected into pid ...`；
-- 32 位 Hook 在 `vmware.exe` 中安装全部 34 个钩子（`hook_install_ok arch=32 profile=ui`），
+- 32 位 Hook 在 `vmware.exe` 中安装全部 36 个钩子（`hook_install_ok arch=32 profile=ui`），
   文本桥与字体替换均生效；
 - 用 32 位测试宿主验证文件重定向：同一路径在未注入时读出日文 `削除(_R)`，注入 32 位 Hook 后读出
   中文 `移除(_R)`，日志出现 `redirect_create_file`；
@@ -78,14 +78,17 @@
 ### 26H2 实机验证（2026-12-18）
 
 在 Windows 11 26300 x64 + VMware Workstation Pro 26H2（26.5.0 build 25993741）上，使用本分支构建
-的 `VMLH-Setup-0.2.0.exe` 以当前用户安装后，通过 `vmlh-run.exe` 启动两个 x64 `vmware.exe` 进程：
+的 `VMLH-Setup-0.2.0.exe` 以当前用户安装后，通过 `vmlh-run.exe` 启动 x64 `vmware.exe` 进程：
 
-- 两个进程的日志均出现 `hook_install_ok arch=64 profile=ui installed=34`，
+- 日志出现 `hook_install_ok arch=64 profile=ui installed=36`，
   `redirect_create_file` 将 `messages\zh_CN\vmware.vmsg` 重定向到
   `%LOCALAPPDATA%\VMwareLocaleHook\cache\26.5.0.25993741\zh_CN-*.vmsg`，并启用字体回退/替换；
-- 运行缓存报告 `entries=7123, applied=6939, keys=6939`；安装目录 `messages` 仍只有官方 es/fr/ja，
-  未被修改；
+  本构建线初版还验证过两个实例同时注入成功；
+- 运行缓存报告 `entries=7123, applied=6939, keys=6939`；Hook 不向安装目录写入文件；
 - 主界面、顶部菜单、左侧“库”、虚拟机标签页、设备列表、状态与虚拟机详细信息均显示简体中文；
+- 打开“编辑 > 首选项 > 优先级”：`抓取的输入内容` 的下拉项显示为 `正常`、`高`，
+  `取消抓取的输入内容` 显示为 `低`、`正常`；选择 `高` 后收起状态正确回显 `高`（随后取消，未保存设置）。
+  该下拉是系统 `ComboLBox`，此前绕过 GDI 文本 Hook；现由 `combo.rs` 在 ComboBox 消息边界翻译。
 - 启动及主界面/虚拟机详情渲染期间未出现崩溃或明显布局错位。本次未逐个打开全部新增译文对应的
   对话框。
 

@@ -23,6 +23,7 @@
 | `MessageBoxW` | 正文与标题；模态期间不做字体/布局修改 |
 | `ModifyMenuW`、`InsertMenuW`、`AppendMenuW`、`InsertMenuItemW`、`SetMenuItemInfoW`、`LoadMenuW` | 菜单项插入/加载时翻译，Windows 自行按中文宽度计算菜单 |
 | `DrawTextW/Ex`、`TextOutW`、`ExtTextOutW` | 硬编码文本的兜底；只替换文本，绝不修改 RECT、字号或字宽 |
+| `SendMessageW/A`（ComboBox 文本项消息） | `CB_ADDSTRING` / `CB_INSERTSTRING` 时翻译项文本，`CB_FINDSTRING` / `CB_SELECTSTRING` / `CB_FINDSTRINGEXACT` 时同步翻译查找串；只处理类名含 `ComboBox` 的窗口。系统 `ComboLBox` 下拉列表不走已 Hook 的 GDI 导出，需在消息边界翻译 |
 
 对话框模板里的文本不经过 `SetWindowText`，由对话框激活后的控件遍历翻译（Static/Button/SysLink）。
 

@@ -356,7 +356,7 @@ unsafe extern "system" fn set_dlg_item_text_a(
     result
 }
 
-unsafe fn translate_ansi(text: *const u8) -> Option<Vec<u8>> {
+pub(crate) unsafe fn translate_ansi(text: *const u8) -> Option<Vec<u8>> {
     if text.is_null() {
         return None;
     }
