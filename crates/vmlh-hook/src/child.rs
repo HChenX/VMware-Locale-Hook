@@ -41,6 +41,10 @@ struct InjectionPlan {
 static ORIGINAL_CREATE_PROCESS: AtomicUsize = AtomicUsize::new(0);
 static HOOK_PATH: OnceLock<PathBuf> = OnceLock::new();
 
+pub fn hook_path() -> Option<&'static Path> {
+    HOOK_PATH.get().map(PathBuf::as_path)
+}
+
 type CreateProcessWFn = unsafe extern "system" fn(
     *const u16,
     *mut u16,

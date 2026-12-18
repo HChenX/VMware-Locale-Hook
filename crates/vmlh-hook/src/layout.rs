@@ -114,6 +114,12 @@ pub unsafe fn run_now(dialog: HWND) {
     crate::window_registry::repair_nested_pages(dialog);
     crate::font_fallback::apply_dialog(dialog);
     expand_dialog(dialog);
+    normalize_button_rows(dialog);
+    align_checkbox_columns(dialog);
+    align_dropdown_groups(dialog);
+    align_right_button_columns(dialog);
+    normalize_dropdown_button_gaps(dialog);
+    align_spinner_headers(dialog);
     // A resized Static/Button can leave glyph pixels behind in the area the
     // control no longer covers.  Invalidate the whole dialog once at the end of
     // the deferred pass so those stale pixels are erased without a synchronous
@@ -171,7 +177,11 @@ pub unsafe fn fit_control(window: HWND) {
         return;
     }
     let text = &text[..copied as usize];
-    if !contains_cjk(text) {
+    // Global font substitution also widens captions that contain only Latin
+    // text (for example the guest-OS category radio buttons).  Buttons and
+    // radios must therefore be measured even without a CJK character.  Long
+    // Static paragraphs still enter only through the CJK path.
+    if !contains_cjk(text) && !is_button_like(&lower) {
         return;
     }
     let parent = GetParent(window);
@@ -305,11 +315,16 @@ pub unsafe fn fit_control(window: HWND) {
     }
 
     // Buttons in a right-aligned button row must grow to the left; clamping
-    // them at the client edge clips their caption.
-    if lower == "button" && baseline.right >= client.right - 48 {
+    // them at the client edge clips their caption.  VMware also uses its
+    // custom CNoFlickerButton class in several legacy dialogs.
+    if is_button_like(&lower) && baseline.right >= client.right - 48 {
         let target_width = desired.max(width + 4);
-        let x = (baseline.right - target_width).max(4);
-        let target_width = (baseline.right - x).max(width + 4);
+        // A preceding translated button may already have pushed this button's
+        // right edge past the client area.  Anchor the repaired button at the
+        // usable right boundary instead of preserving that overflow.
+        let right = baseline.right.min(max_right).max(4);
+        let x = (right - target_width).max(4);
+        let target_width = (right - x).max(width + 4);
         SetWindowPos(
             window,
             std::ptr::null_mut(),
@@ -529,6 +544,10 @@ unsafe fn shift_following(window: HWND, old_right: i32, delta: i32) {
     if parent.is_null() {
         return;
     }
+    let mut parent_client: RECT = std::mem::zeroed();
+    if GetClientRect(parent, &mut parent_client) == 0 {
+        return;
+    }
     let mut sibling = GetWindow(parent, GW_CHILD);
     while !sibling.is_null() {
         if sibling != window && IsWindowVisible(sibling) != 0 {
@@ -540,28 +559,856 @@ unsafe fn shift_following(window: HWND, old_right: i32, delta: i32) {
                 if GetWindowRect(sibling, &mut current) != 0 {
                     let width = current.right - current.left;
                     let height = current.bottom - current.top;
-                    SetWindowPos(
+                    let mut class_buffer = [0u16; 64];
+                    let class_length = GetClassNameW(
                         sibling,
-                        std::ptr::null_mut(),
+                        class_buffer.as_mut_ptr(),
+                        class_buffer.len() as i32,
+                    );
+                    let lower =
+                        String::from_utf16_lossy(&class_buffer[..class_length.max(0) as usize])
+                            .to_ascii_lowercase();
+                    let mut allowed_right = parent_client.right - 4;
+                    if let Some(group) = group_bounds(parent, sibling, rect) {
+                        allowed_right = allowed_right.min(group.right - 4);
+                    }
+                    let (left, width) = clamp_shifted_control(
+                        &lower,
+                        rect,
+                        width,
                         rect.left + delta,
+                        allowed_right,
+                    );
+                    if left != rect.left || width != current.right - current.left {
+                        SetWindowPos(
+                            sibling,
+                            std::ptr::null_mut(),
+                            left,
+                            rect.top,
+                            width,
+                            height,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                        record_applied(
+                            sibling,
+                            RECT {
+                                left,
+                                top: rect.top,
+                                right: left + width,
+                                bottom: rect.top + height,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        sibling = GetWindow(sibling, GW_HWNDNEXT);
+    }
+}
+
+fn is_button_like(class: &str) -> bool {
+    matches!(class, "button" | "cnoflickerbutton")
+}
+
+const BUTTON_ROW_MIN_GAP: i32 = 6;
+
+fn is_command_button(class: &str, style: i32) -> bool {
+    class == "cnoflickerbutton" || (class == "button" && matches!(style & BS_TYPEMASK, 0 | 1))
+}
+
+fn sort_row_left_to_right<T>(row: &mut [(T, RECT)]) {
+    row.sort_by_key(|(_, rect)| rect.left);
+}
+
+/// Compute leftward shifts for the contiguous right-aligned command-button
+/// row.  The rightmost button is already anchored at the usable right edge;
+/// moving earlier buttons left keeps the template's spacing instead of
+/// letting a widened neighbor crowd or overlap its right-hand button.
+fn button_row_shifts(rects: &[RECT], min_gap: i32) -> Vec<i32> {
+    let mut shifts = vec![0; rects.len()];
+    if rects.len() < 2 {
+        return shifts;
+    }
+    let mut right_limit = rects[rects.len() - 1].left - min_gap;
+    for index in (0..rects.len() - 1).rev() {
+        let rect = rects[index];
+        let shift = (rect.right - right_limit).max(0);
+        shifts[index] = shift;
+        right_limit = rect.left - shift - min_gap;
+    }
+    shifts
+}
+
+const DROPDOWN_STACK_MAX_GAP: i32 = 48;
+
+fn are_stacked_dropdowns(upper: RECT, lower: RECT) -> bool {
+    let upper_width = (upper.right - upper.left).max(1);
+    let lower_width = (lower.right - lower.left).max(1);
+    let vertical_gap = lower.top - upper.top;
+    if !(1..=DROPDOWN_STACK_MAX_GAP).contains(&vertical_gap) {
+        return false;
+    }
+    let tolerance = (upper_width.max(lower_width) / 3).max(32);
+    (lower.left - upper.left).abs() <= tolerance
+}
+
+/// Return the shared left edge and width for a vertical stack of dropdowns.
+/// The leftmost edge stays clear of every neighbouring label; the shared
+/// width is the widest current control that still fits before the container's
+/// usable right boundary.
+fn dropdown_alignment(rects: &[RECT], allowed_right: i32) -> Option<(i32, i32)> {
+    if rects.len() < 2 {
+        return None;
+    }
+    let left = rects.iter().map(|rect| rect.left).max()?;
+    let widest = rects
+        .iter()
+        .map(|rect| (rect.right - rect.left).max(1))
+        .max()?;
+    let width = widest.min(allowed_right - left).max(1);
+    Some((left, width))
+}
+
+// Physical pixels (the Hook runs DPI-aware): 48px covers two checkbox rows
+// at 150% scaling while still separating unrelated groups above/below.
+const CHECKBOX_STACK_MAX_GAP: i32 = 48;
+
+fn is_checkbox_control(class: &str, style: i32) -> bool {
+    class == "button"
+        && matches!(
+            style & BS_TYPEMASK,
+            BS_CHECKBOX | BS_AUTOCHECKBOX | BS_3STATE | BS_AUTO3STATE
+        )
+}
+
+fn are_stacked_checkboxes(upper: RECT, lower: RECT) -> bool {
+    let upper_width = (upper.right - upper.left).max(1);
+    let lower_width = (lower.right - lower.left).max(1);
+    let vertical_gap = lower.top - upper.top;
+    if !(1..=CHECKBOX_STACK_MAX_GAP).contains(&vertical_gap) {
+        return false;
+    }
+    let tolerance = (upper_width.max(lower_width) / 3).max(24);
+    (lower.left - upper.left).abs() <= tolerance
+}
+
+fn checkbox_column_left(rects: &[RECT]) -> Option<i32> {
+    if rects.len() < 2 {
+        return None;
+    }
+    let left = rects.iter().map(|rect| rect.left).max()?;
+    if rects.iter().all(|rect| rect.left == left) {
+        return None;
+    }
+    Some(left)
+}
+
+/// Keep vertically stacked check boxes on one shared left column.  A wider
+/// translated label can push only the first checkbox in a row; the next
+/// checkbox row must follow that shift, including any control beside it.
+unsafe fn align_checkbox_columns(dialog: HWND) {
+    let mut checkboxes: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            let style = GetWindowLongW(child, GWL_STYLE);
+            if is_checkbox_control(&class, style) {
+                let rect = window_rect_in_parent(child, dialog);
+                if rect.right > rect.left && rect.bottom > rect.top {
+                    checkboxes.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    checkboxes.sort_by_key(|(_, rect)| (rect.top, rect.left));
+    let mut start = 0usize;
+    while start < checkboxes.len() {
+        let mut end = start + 1;
+        while end < checkboxes.len()
+            && are_stacked_checkboxes(checkboxes[end - 1].1, checkboxes[end].1)
+        {
+            end += 1;
+        }
+        if end - start >= 2 {
+            let rects: Vec<RECT> = checkboxes[start..end]
+                .iter()
+                .map(|(_, rect)| *rect)
+                .collect();
+            if let Some(left) = checkbox_column_left(&rects) {
+                for (window, rect) in &checkboxes[start..end] {
+                    let shift = left - rect.left;
+                    if shift <= 0 {
+                        continue;
+                    }
+                    let width = rect.right - rect.left;
+                    let height = rect.bottom - rect.top;
+                    SetWindowPos(
+                        *window,
+                        std::ptr::null_mut(),
+                        left,
                         rect.top,
                         width,
                         height,
                         SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                     record_applied(
-                        sibling,
+                        *window,
                         RECT {
-                            left: rect.left + delta,
+                            left,
                             top: rect.top,
-                            right: rect.left + delta + width,
+                            right: left + width,
                             bottom: rect.top + height,
                         },
                     );
+                    shift_following(*window, rect.right, shift);
                 }
             }
         }
-        sibling = GetWindow(sibling, GW_HWNDNEXT);
+        start = end;
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            align_checkbox_columns(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
+/// Align consecutive dropdown rows sharing a column.  VMware's processor and
+/// process-priority pages put a wider translated label before the second
+/// ComboBox; without alignment the two dropdowns become diagonally staggered.
+unsafe fn align_dropdown_groups(dialog: HWND) {
+    let mut dropdowns: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            if class.contains("combobox") {
+                let rect = window_rect_in_parent(child, dialog);
+                if rect.right > rect.left && rect.bottom > rect.top {
+                    dropdowns.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    dropdowns.sort_by_key(|(_, rect)| (rect.top, rect.left));
+    let mut start = 0usize;
+    while start < dropdowns.len() {
+        let mut end = start + 1;
+        while end < dropdowns.len() && are_stacked_dropdowns(dropdowns[end - 1].1, dropdowns[end].1)
+        {
+            end += 1;
+        }
+        if end - start >= 2 {
+            let mut client: RECT = std::mem::zeroed();
+            if GetClientRect(dialog, &mut client) != 0 {
+                let mut allowed_right = client.right - 4;
+                for (window, rect) in &dropdowns[start..end] {
+                    let mut bound = allowed_right;
+                    if let Some(group) = group_bounds(dialog, *window, *rect) {
+                        bound = bound.min(group.right - 4);
+                    }
+                    allowed_right = allowed_right.min(bound);
+                }
+                let rects: Vec<RECT> = dropdowns[start..end]
+                    .iter()
+                    .map(|(_, rect)| *rect)
+                    .collect();
+                if let Some((left, width)) = dropdown_alignment(&rects, allowed_right) {
+                    for (window, rect) in &dropdowns[start..end] {
+                        let height = rect.bottom - rect.top;
+                        if (rect.left - left).abs() <= 1
+                            && ((rect.right - rect.left) - width).abs() <= 1
+                        {
+                            continue;
+                        }
+                        SetWindowPos(
+                            *window,
+                            std::ptr::null_mut(),
+                            left,
+                            rect.top,
+                            width,
+                            height,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                        record_applied(
+                            *window,
+                            RECT {
+                                left,
+                                top: rect.top,
+                                right: left + width,
+                                bottom: rect.top + height,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        start = end;
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            align_dropdown_groups(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
+/// Geometry for a right-aligned vertical command-button column: a shared right
+/// edge (median of the current edges, ignoring one pushed-outlier button) and
+/// the widest caption box so every button also shares its left edge.
+fn right_button_stack_geometry(rects: &[RECT]) -> Option<(i32, i32)> {
+    if rects.len() < 2 {
+        return None;
+    }
+    let mut rights: Vec<i32> = rects.iter().map(|rect| rect.right).collect();
+    rights.sort_unstable();
+    let right = rights[(rights.len() - 1) / 2];
+    let width = rects
+        .iter()
+        .map(|rect| (rect.right - rect.left).max(1))
+        .max()?;
+    Some((right, width))
+}
+
+/// Align vertically stacked right-side command buttons that live in the same
+/// GroupBox. VMware's Virtual Network Editor has equal-width "Automatic
+/// Settings...", "NAT Settings..." and "DHCP Settings..." buttons; translated
+/// captions otherwise shrink and shift each one independently.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ButtonGroupKey {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+unsafe fn align_right_button_columns(dialog: HWND) {
+    type ButtonStack = Vec<(HWND, RECT)>;
+    let mut groups: HashMap<ButtonGroupKey, ButtonStack> = HashMap::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            let style = GetWindowLongW(child, GWL_STYLE);
+            if is_command_button(&class, style) {
+                let rect = window_rect_in_parent(child, dialog);
+                if rect.right > rect.left && rect.bottom > rect.top {
+                    if let Some(group) = group_bounds(dialog, child, rect) {
+                        groups
+                            .entry(ButtonGroupKey {
+                                left: group.left,
+                                top: group.top,
+                                right: group.right,
+                                bottom: group.bottom,
+                            })
+                            .or_default()
+                            .push((child, rect));
+                    }
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    for (_group, mut stack) in groups {
+        if stack.len() < 2 {
+            continue;
+        }
+        stack.sort_by_key(|(_, rect)| (rect.top, rect.left));
+        let mut start = 0usize;
+        while start < stack.len() {
+            let mut end = start + 1;
+            let mut rights = vec![stack[start].1.right];
+            let mut min_width = stack[start].1.right - stack[start].1.left;
+            let mut max_width = min_width;
+            while end < stack.len() {
+                let previous = stack[end - 1].1;
+                let current = stack[end].1;
+                if current.top < previous.bottom {
+                    break;
+                }
+                let width = current.right - current.left;
+                let next_min = min_width.min(width);
+                let next_max = max_width.max(width);
+                if next_max > next_min * 3 / 2 {
+                    break;
+                }
+                rights.push(current.right);
+                let mut sorted = rights.clone();
+                sorted.sort_unstable();
+                let right = sorted[(sorted.len() - 1) / 2];
+                if (current.right - right).abs() > 24 {
+                    break;
+                }
+                min_width = next_min;
+                max_width = next_max;
+                end += 1;
+            }
+            if end - start >= 2 {
+                let rects: Vec<RECT> = stack[start..end].iter().map(|(_, rect)| *rect).collect();
+                if let Some((right, width)) = right_button_stack_geometry(&rects) {
+                    let left = right - width;
+                    for (window, rect) in &stack[start..end] {
+                        if rect.left == left && rect.right - rect.left == width {
+                            continue;
+                        }
+                        let height = rect.bottom - rect.top;
+                        SetWindowPos(
+                            *window,
+                            std::ptr::null_mut(),
+                            left,
+                            rect.top,
+                            width,
+                            height,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                        record_applied(
+                            *window,
+                            RECT {
+                                left,
+                                top: rect.top,
+                                right: left + width,
+                                bottom: rect.top + height,
+                            },
+                        );
+                    }
+                }
+            }
+            start = end;
+        }
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            align_right_button_columns(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
+const CONTROL_ROW_MIN_GAP: i32 = 6;
+
+/// Return the reduced ComboBox width needed to keep a minimum gap before a
+/// command button on the same row. The ComboBox keeps its left edge (and the
+/// label gap); the right-anchored button stays in place.
+fn dropdown_width_for_button_gap(combo: RECT, button_left: i32) -> Option<i32> {
+    let width = combo.right - combo.left;
+    if width <= 0 || button_left < combo.left {
+        return None;
+    }
+    let gap = button_left - combo.right;
+    if gap >= CONTROL_ROW_MIN_GAP {
+        return None;
+    }
+    let needed = CONTROL_ROW_MIN_GAP - gap;
+    let min_width = ((width * 2) / 3).max(48).min(width);
+    let target_width = width - needed;
+    if target_width < min_width {
+        return None;
+    }
+    Some(target_width)
+}
+
+/// Restore breathing room between a wide ComboBox and the command button to
+/// its right. This is common in VMware's Virtual Network Editor after the
+/// translated button caption grows leftward while the label shifts the combo
+/// rightward.
+unsafe fn normalize_dropdown_button_gaps(dialog: HWND) {
+    let mut combos: Vec<(HWND, RECT)> = Vec::new();
+    let mut buttons: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            let style = GetWindowLongW(child, GWL_STYLE);
+            let rect = window_rect_in_parent(child, dialog);
+            if rect.right > rect.left && rect.bottom > rect.top {
+                if class.contains("combobox") {
+                    combos.push((child, rect));
+                } else if is_command_button(&class, style) {
+                    buttons.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    for (combo, rect) in combos {
+        let Some((_, button)) = buttons
+            .iter()
+            .filter(|(_, button)| {
+                button.left >= rect.left && button.top < rect.bottom && button.bottom > rect.top
+            })
+            .min_by_key(|(_, button)| button.left)
+        else {
+            continue;
+        };
+        let Some(width) = dropdown_width_for_button_gap(rect, button.left) else {
+            continue;
+        };
+        let height = rect.bottom - rect.top;
+        SetWindowPos(
+            combo,
+            std::ptr::null_mut(),
+            rect.left,
+            rect.top,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        record_applied(
+            combo,
+            RECT {
+                left: rect.left,
+                top: rect.top,
+                right: rect.left + width,
+                bottom: rect.top + height,
+            },
+        );
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            normalize_dropdown_button_gaps(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
+struct SpinnerPair {
+    edit: HWND,
+    edit_rect: RECT,
+    updown: HWND,
+    updown_rect: RECT,
+}
+
+fn sort_spinner_rows(spinners: &mut [SpinnerPair]) -> Vec<(usize, usize)> {
+    spinners.sort_by_key(|spinner| (spinner.edit_rect.top, spinner.edit_rect.left));
+    let mut rows: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    while start < spinners.len() {
+        let top = spinners[start].edit_rect.top;
+        let mut end = start + 1;
+        while end < spinners.len() && (spinners[end].edit_rect.top - top).abs() <= 4 {
+            end += 1;
+        }
+        // Vertical jitter must not break column order: a right-hand control
+        // one pixel higher would otherwise be paired with the left column.
+        spinners[start..end].sort_by_key(|spinner| spinner.edit_rect.left);
+        rows.push((start, end));
+        start = end;
+    }
+    rows
+}
+
+fn spinner_header_target(header: RECT, columns: &[RECT]) -> Option<i32> {
+    let header_width = header.right - header.left;
+    if header_width <= 0 || columns.len() < 2 {
+        return None;
+    }
+    columns
+        .iter()
+        .map(|column| {
+            let overlap = header.right.min(column.right) - header.left.max(column.left);
+            (column, overlap)
+        })
+        .filter(|(_, overlap)| *overlap * 2 > header_width)
+        .max_by_key(|(_, overlap)| *overlap)
+        .map(|(column, _)| column.left)
+}
+
+/// Align a row of short column headers above a multi-column spinner grid.
+/// The DHCP lease-time "Days / Hours / Minutes" headers belong to the combined
+/// Edit + UpDown columns below; translated labels or resized dialog units can
+/// leave them horizontally off by more than 10px.
+unsafe fn align_spinner_headers(dialog: HWND) {
+    let mut edits: Vec<(HWND, RECT)> = Vec::new();
+    let mut updowns: Vec<(HWND, RECT)> = Vec::new();
+    let mut headers: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            let rect = window_rect_in_parent(child, dialog);
+            if rect.right > rect.left && rect.bottom > rect.top {
+                if class == "edit" {
+                    edits.push((child, rect));
+                } else if class == "msctls_updown32" {
+                    updowns.push((child, rect));
+                } else if class == "static"
+                    && GetWindowLongW(child, GWL_STYLE) & SS_TYPEMASK == SS_LEFT
+                {
+                    headers.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    let mut spinners: Vec<SpinnerPair> = Vec::new();
+    for (updown, updown_rect) in updowns {
+        if let Some((edit, edit_rect)) = edits
+            .iter()
+            .filter(|edit| {
+                edit.1.top < updown_rect.bottom
+                    && edit.1.bottom > updown_rect.top
+                    && updown_rect.left >= edit.1.left
+                    && updown_rect.left <= edit.1.right + 2
+            })
+            .min_by_key(|edit| (updown_rect.left - edit.1.right).abs())
+        {
+            spinners.push(SpinnerPair {
+                edit: *edit,
+                edit_rect: *edit_rect,
+                updown,
+                updown_rect,
+            });
+        }
+    }
+    let rows = sort_spinner_rows(&mut spinners);
+    if rows.len() >= 2 {
+        let columns = rows
+            .iter()
+            .map(|(start, end)| end - start)
+            .min()
+            .unwrap_or(0);
+        for column in 0..columns {
+            let edit_left = rows
+                .iter()
+                .map(|(start, _)| spinners[start + column].edit_rect.left)
+                .min()
+                .unwrap_or(0);
+            let updown_left = rows
+                .iter()
+                .map(|(start, _)| spinners[start + column].updown_rect.left)
+                .min()
+                .unwrap_or(0);
+            for &(start, _) in &rows {
+                let spinner = &mut spinners[start + column];
+                if spinner.edit_rect.left != edit_left {
+                    let width = spinner.edit_rect.right - spinner.edit_rect.left;
+                    let height = spinner.edit_rect.bottom - spinner.edit_rect.top;
+                    SetWindowPos(
+                        spinner.edit,
+                        std::ptr::null_mut(),
+                        edit_left,
+                        spinner.edit_rect.top,
+                        width,
+                        height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    spinner.edit_rect.left = edit_left;
+                    spinner.edit_rect.right = edit_left + width;
+                    record_applied(spinner.edit, spinner.edit_rect);
+                }
+                if spinner.updown_rect.left != updown_left {
+                    let width = spinner.updown_rect.right - spinner.updown_rect.left;
+                    let height = spinner.updown_rect.bottom - spinner.updown_rect.top;
+                    SetWindowPos(
+                        spinner.updown,
+                        std::ptr::null_mut(),
+                        updown_left,
+                        spinner.updown_rect.top,
+                        width,
+                        height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    spinner.updown_rect.left = updown_left;
+                    spinner.updown_rect.right = updown_left + width;
+                    record_applied(spinner.updown, spinner.updown_rect);
+                }
+            }
+        }
+    }
+    let columns: Vec<RECT> = spinners
+        .iter()
+        .map(|spinner| RECT {
+            left: spinner.edit_rect.left,
+            top: spinner.edit_rect.top.min(spinner.updown_rect.top),
+            right: spinner.updown_rect.right,
+            bottom: spinner.edit_rect.bottom.max(spinner.updown_rect.bottom),
+        })
+        .collect();
+    if let Some(top) = columns.iter().map(|column| column.top).min() {
+        let mut first_row: Vec<RECT> = columns
+            .into_iter()
+            .filter(|column| (column.top - top).abs() <= 4)
+            .collect();
+        first_row.sort_by_key(|column| column.left);
+        if first_row.len() >= 2 {
+            let first_top = first_row
+                .iter()
+                .map(|column| column.top)
+                .min()
+                .unwrap_or(top);
+            for (header, rect) in headers {
+                let gap = first_top - rect.bottom;
+                if !(0..=16).contains(&gap) {
+                    continue;
+                }
+                let Some(left) = spinner_header_target(rect, &first_row) else {
+                    continue;
+                };
+                if left == rect.left {
+                    continue;
+                }
+                let width = rect.right - rect.left;
+                let height = rect.bottom - rect.top;
+                SetWindowPos(
+                    header,
+                    std::ptr::null_mut(),
+                    left,
+                    rect.top,
+                    width,
+                    height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                record_applied(
+                    header,
+                    RECT {
+                        left,
+                        top: rect.top,
+                        right: left + width,
+                        bottom: rect.top + height,
+                    },
+                );
+            }
+        }
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            align_spinner_headers(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
+/// Restore spacing between right-aligned command buttons after the per-control
+/// fit pass.  A button widened/clamped on the right must not slide over the
+/// "下一步"/"完成" button immediately to its left.
+unsafe fn normalize_button_rows(dialog: HWND) {
+    let mut client: RECT = std::mem::zeroed();
+    if GetClientRect(dialog, &mut client) == 0 {
+        return;
+    }
+    let mut buttons: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let class_length =
+                GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..class_length.max(0) as usize])
+                .to_ascii_lowercase();
+            let style = GetWindowLongW(child, GWL_STYLE);
+            if is_command_button(&class, style) {
+                let rect = window_rect_in_parent(child, dialog);
+                if rect.right > rect.left && rect.bottom > rect.top {
+                    buttons.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    buttons.sort_by_key(|(_, rect)| (rect.top, rect.left));
+    let mut start = 0usize;
+    while start < buttons.len() {
+        let top = buttons[start].1.top;
+        let mut end = start + 1;
+        while end < buttons.len() && (buttons[end].1.top - top).abs() <= 4 {
+            end += 1;
+        }
+        if end - start >= 2 {
+            // The row grouping tolerates a few pixels of vertical jitter, so
+            // sorting by (top, left) does not guarantee left-to-right order.
+            // Reorder the completed row before choosing its rightmost button
+            // and computing leftward shifts.
+            sort_row_left_to_right(&mut buttons[start..end]);
+        }
+        if end - start >= 2 && buttons[end - 1].1.right >= client.right - 48 {
+            let rects: Vec<RECT> = buttons[start..end].iter().map(|(_, rect)| *rect).collect();
+            let shifts = button_row_shifts(&rects, BUTTON_ROW_MIN_GAP);
+            for (offset, shift) in shifts.into_iter().enumerate() {
+                if shift <= 0 {
+                    continue;
+                }
+                let (window, rect) = buttons[start + offset];
+                let width = rect.right - rect.left;
+                let height = rect.bottom - rect.top;
+                let left = (rect.left - shift).max(4);
+                SetWindowPos(
+                    window,
+                    std::ptr::null_mut(),
+                    left,
+                    rect.top,
+                    width,
+                    height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                record_applied(
+                    window,
+                    RECT {
+                        left,
+                        top: rect.top,
+                        right: left + width,
+                        bottom: rect.top + height,
+                    },
+                );
+            }
+        }
+        start = end;
+    }
+}
+
+/// Keep a sibling shifted by a wider translated label inside the parent's
+/// usable right edge.  Buttons keep their box width and give up horizontal
+/// displacement (a later right-aligned fit can grow them left).  Content
+/// controls such as ComboBox and DateTimePicker keep their left gap and give
+/// up a few pixels of width, so their arrow/border stays visible.
+fn clamp_shifted_control(
+    class: &str,
+    rect: RECT,
+    width: i32,
+    proposed_left: i32,
+    allowed_right: i32,
+) -> (i32, i32) {
+    if width <= 0 || proposed_left + width <= allowed_right {
+        return (proposed_left, width);
+    }
+    if is_button_like(class) {
+        let left = proposed_left.min((allowed_right - width).max(rect.left));
+        return (left, width.min((allowed_right - left).max(1)));
+    }
+    let min_width = ((width * 2) / 3).max(48).min(width);
+    let available = allowed_right - proposed_left;
+    if available >= min_width {
+        return (proposed_left, available.min(width));
+    }
+    let left = proposed_left.min((allowed_right - width).max(rect.left));
+    let available_from_left = allowed_right - left;
+    if available_from_left >= min_width {
+        (left, available_from_left.min(width))
+    } else {
+        (rect.left, (allowed_right - rect.left).max(1).min(width))
     }
 }
 
@@ -726,4 +1573,243 @@ fn margin_for(class: &str, style: i32) -> i32 {
         return 16;
     }
     8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(left: i32, right: i32) -> RECT {
+        RECT {
+            left,
+            top: 0,
+            right,
+            bottom: 20,
+        }
+    }
+
+    #[test]
+    fn shifted_control_clamps_at_parent_right_edge() {
+        let control = rect(638, 840);
+        assert_eq!(
+            clamp_shifted_control("combobox", control, 202, 652, 848),
+            (652, 196)
+        );
+        let picker = rect(589, 840);
+        assert_eq!(
+            clamp_shifted_control("SysDateTimePick32", picker, 251, 603, 848),
+            (603, 245)
+        );
+    }
+
+    #[test]
+    fn shifted_buttons_keep_their_width_inside_the_edge() {
+        let button = rect(640, 717);
+        assert_eq!(
+            clamp_shifted_control("button", button, 77, 668, 728),
+            (651, 77)
+        );
+        assert_eq!(
+            clamp_shifted_control("cnoflickerbutton", button, 77, 668, 728),
+            (651, 77)
+        );
+    }
+
+    #[test]
+    fn shifted_controls_inside_the_edge_are_untouched() {
+        let control = rect(100, 180);
+        assert_eq!(
+            clamp_shifted_control("combobox", control, 80, 108, 240),
+            (108, 80)
+        );
+    }
+
+    #[test]
+    fn button_row_preserves_spacing_when_right_button_is_anchored() {
+        let row = [rect(485, 567), rect(573, 657), rect(653, 730)];
+        assert_eq!(button_row_shifts(&row, 6), vec![10, 10, 0]);
+        let earlier_overlap = [rect(100, 180), rect(175, 255), rect(270, 350)];
+        assert_eq!(button_row_shifts(&earlier_overlap, 6), vec![11, 0, 0]);
+        let spaced = [rect(485, 567), rect(573, 657), rect(663, 740)];
+        assert_eq!(button_row_shifts(&spaced, 6), vec![0, 0, 0]);
+        let separated = [
+            rect(313, 390),
+            rect(475, 557),
+            rect(563, 647),
+            rect(653, 730),
+        ];
+        assert_eq!(button_row_shifts(&separated, 6), vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn stacked_dropdowns_share_left_edge_and_width() {
+        let processors = [rect(707, 794), rect(721, 808)];
+        assert_eq!(dropdown_alignment(&processors, 848), Some((721, 87)));
+        let priorities = [rect(638, 840), rect(652, 849)];
+        assert_eq!(dropdown_alignment(&priorities, 849), Some((652, 197)));
+        let upper = rect(638, 840);
+        let lower = RECT {
+            top: 28,
+            bottom: 47,
+            ..rect(652, 849)
+        };
+        let distant = RECT {
+            top: 113,
+            bottom: 134,
+            ..rect(621, 854)
+        };
+        assert!(are_stacked_dropdowns(upper, lower));
+        assert!(!are_stacked_dropdowns(lower, distant));
+        assert!(!are_stacked_dropdowns(upper, RECT { ..upper }));
+    }
+
+    #[test]
+    fn button_row_with_vertical_jitter_is_sorted_left_to_right() {
+        let mut row = [
+            (
+                0,
+                RECT {
+                    top: 100,
+                    bottom: 121,
+                    ..rect(653, 730)
+                },
+            ),
+            (
+                1,
+                RECT {
+                    top: 102,
+                    bottom: 123,
+                    ..rect(565, 649)
+                },
+            ),
+            (
+                2,
+                RECT {
+                    top: 101,
+                    bottom: 122,
+                    ..rect(479, 561)
+                },
+            ),
+        ];
+        row.sort_by_key(|(_, rect)| (rect.top, rect.left));
+        assert_eq!(row[0].0, 0);
+        sort_row_left_to_right(&mut row);
+        assert_eq!(
+            row.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![2, 1, 0]
+        );
+        assert_eq!(row.last().unwrap().1.right, 730);
+    }
+
+    #[test]
+    fn stacked_checkboxes_share_the_rightmost_left_edge() {
+        let clipboard = rect(539, 621);
+        let file = RECT {
+            top: 23,
+            bottom: 38,
+            ..rect(535, 608)
+        };
+        assert!(are_stacked_checkboxes(clipboard, file));
+        assert_eq!(checkbox_column_left(&[clipboard, file]), Some(539));
+        assert_eq!(
+            checkbox_column_left(&[clipboard, RECT { ..clipboard }]),
+            None
+        );
+        let other = RECT {
+            top: 81,
+            bottom: 96,
+            ..rect(441, 600)
+        };
+        assert!(!are_stacked_checkboxes(file, other));
+    }
+
+    #[test]
+    fn combo_shrinks_to_keep_gap_before_right_button() {
+        let bridged_to = rect(1099, 1477);
+        assert_eq!(dropdown_width_for_button_gap(bridged_to, 1476), Some(371));
+        assert_eq!(dropdown_width_for_button_gap(rect(1099, 1470), 1476), None);
+        assert_eq!(dropdown_width_for_button_gap(rect(1099, 1140), 1125), None);
+    }
+
+    #[test]
+    fn right_button_column_uses_median_edge_and_widest_caption() {
+        let automatic = RECT {
+            top: 0,
+            bottom: 22,
+            ..rect(1476, 1567)
+        };
+        let nat = RECT {
+            top: 28,
+            bottom: 50,
+            ..rect(1465, 1558)
+        };
+        let dhcp = RECT {
+            top: 124,
+            bottom: 146,
+            ..rect(1456, 1557)
+        };
+        assert_eq!(
+            right_button_stack_geometry(&[automatic, nat, dhcp]),
+            Some((1558, 101))
+        );
+        assert_eq!(
+            dropdown_width_for_button_gap(rect(1099, 1472), 1457),
+            Some(352)
+        );
+    }
+
+    #[test]
+    fn spinner_headers_follow_their_edit_updown_columns() {
+        let header = |left, right| RECT {
+            top: 191,
+            bottom: 205,
+            ..rect(left, right)
+        };
+        let column = |left, right| RECT {
+            top: 209,
+            bottom: 230,
+            ..rect(left, right)
+        };
+        let columns = [column(115, 198), column(204, 286), column(292, 371)];
+        assert_eq!(spinner_header_target(header(104, 187), &columns), Some(115));
+        assert_eq!(spinner_header_target(header(193, 276), &columns), Some(204));
+        assert_eq!(spinner_header_target(header(282, 365), &columns), Some(292));
+        assert_eq!(spinner_header_target(header(104, 110), &columns), None);
+    }
+
+    #[test]
+    fn spinner_rows_sort_left_to_right_despite_vertical_jitter() {
+        let spinner = |left, top| {
+            let edit_rect = RECT {
+                top,
+                bottom: top + 21,
+                ..rect(left, left + 66)
+            };
+            let updown_rect = RECT {
+                top,
+                bottom: top + 21,
+                ..rect(left + 65, left + 83)
+            };
+            SpinnerPair {
+                edit: std::ptr::null_mut(),
+                edit_rect,
+                updown: std::ptr::null_mut(),
+                updown_rect,
+            }
+        };
+        let mut spinners = vec![
+            spinner(300, 100),
+            spinner(100, 101),
+            spinner(100, 130),
+            spinner(300, 130),
+        ];
+        assert_eq!(sort_spinner_rows(&mut spinners), vec![(0, 2), (2, 4)]);
+        assert_eq!(
+            spinners
+                .iter()
+                .map(|spinner| spinner.edit_rect.left)
+                .collect::<Vec<_>>(),
+            vec![100, 300, 100, 300]
+        );
+    }
 }

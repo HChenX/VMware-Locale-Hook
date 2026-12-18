@@ -2,10 +2,11 @@
 # -*- coding: utf-8 -*-
 """Derive a zh_TW *draft* pack from the zh_CN translations.
 
-This is a scripted conversion, not machine translation.  Entries are marked
-converted-official and must not be presented as reviewed.  Running it rewrites
-packs/zh_TW/strings/*.jsonl from scratch, so any hand review applied to the
-shipped pack is lost: use it to bootstrap a new upstream version, then review.
+This is a scripted conversion, not machine translation.  Converted entries
+are marked converted-official and must not be presented as reviewed.
+Existing entries whose status is reviewed are preserved verbatim; a reviewed
+entry whose English source no longer matches zh_CN aborts the run so it can be
+re-reviewed instead of being silently overwritten.
 """
 from __future__ import annotations
 
@@ -78,17 +79,31 @@ def converted_terms(converter) -> list[tuple[str, str]]:
     return pairs
 
 
-def main() -> int:
-    import opencc
+def load_preserved(target_dir: Path) -> dict[str, dict]:
+    preserved: dict[str, dict] = {}
+    if target_dir.exists():
+        for path in sorted(target_dir.glob("*.jsonl")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                entry = json.loads(line)
+                if entry.get("status") == "reviewed":
+                    preserved[entry["key"]] = entry
+    return preserved
 
-    converter = opencc.OpenCC("s2twp")
-    terms = converted_terms(converter)
-    source_dir = ROOT / "packs" / "zh_CN" / "strings"
-    target_dir = ROOT / "packs" / "zh_TW" / "strings"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    for old in target_dir.glob("*.jsonl"):
-        old.unlink()
+
+def render_pack(
+    source_dir: Path,
+    preserved: dict[str, dict],
+    converter,
+    terms: list[tuple[str, str]],
+) -> tuple[dict[str, str], int, int]:
+    """Render all target files in memory; never touches target_dir."""
+    rendered: dict[str, str] = {}
     count = 0
+    preserved_count = 0
+    seen_preserved: set[str] = set()
     for path in sorted(source_dir.glob("*.jsonl")):
         records = []
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -96,6 +111,18 @@ def main() -> int:
             if not line:
                 continue
             entry = json.loads(line)
+            key = entry["key"]
+            if key in preserved:
+                manual = preserved[key]
+                if manual.get("source") != entry.get("source"):
+                    raise SystemExit(
+                        f"reviewed entry {key} has a different English source than zh_CN; "
+                        "review it before regenerating zh_TW"
+                    )
+                records.append(manual)
+                seen_preserved.add(key)
+                preserved_count += 1
+                continue
             target = entry.get("target", "")
             if target:
                 target = converter.convert(target)
@@ -106,12 +133,45 @@ def main() -> int:
             entry["status"] = "converted-official"
             entry["note"] = "derived from official 17.6.4 zh_CN with OpenCC s2twp; not independently reviewed"
             records.append(entry)
-        (target_dir / path.name).write_text(
-            "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
-            encoding="utf-8",
+        rendered[path.name] = (
+            "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n"
         )
         count += len(records)
-    print(f"converted {count} entries -> {target_dir}")
+    missing = sorted(set(preserved) - seen_preserved)
+    if missing:
+        preview = ", ".join(missing[:10])
+        extra = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
+        raise SystemExit(
+            f"reviewed zh_TW entries are missing from zh_CN: {preview}{extra}; "
+            "review whether to remove or rename these translations before regenerating zh_TW"
+        )
+    return rendered, count, preserved_count
+
+
+def write_pack(target_dir: Path, rendered: dict[str, str]) -> None:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for old in target_dir.glob("*.jsonl"):
+        old.unlink()
+    for name, text in rendered.items():
+        (target_dir / name).write_text(text, encoding="utf-8")
+
+
+def main() -> int:
+    import opencc
+
+    converter = opencc.OpenCC("s2twp")
+    terms = converted_terms(converter)
+    source_dir = ROOT / "packs" / "zh_CN" / "strings"
+    target_dir = ROOT / "packs" / "zh_TW" / "strings"
+    preserved = load_preserved(target_dir)
+    # render_pack validates every reviewed source before target_dir is touched.
+    rendered, count, preserved_count = render_pack(
+        source_dir, preserved, converter, terms
+    )
+    write_pack(target_dir, rendered)
+    print(
+        f"converted {count} entries ({preserved_count} reviewed preserved) -> {target_dir}"
+    )
     return 0
 
 

@@ -33,16 +33,18 @@ vmware.exe ──► CreateFileW(.../messages/<tag>/vmware.vmsg)│
 |---|---|
 | `lib.rs` | 读取配置、文件/加载器 Hook（`CreateFileW`、`GetFileAttributesW`、`LoadLibraryExW`）、日志、UI/文件两种 profile |
 | `child.rs` | 拦截 `CreateProcessW`，向 VMware 安装目录下的后代进程注入 DLL |
+| `elevation.rs` | 在 `vmnetcfg.exe` 中拦截 `ShellExecuteExW("runas", vmnetcfg.exe)`，改为 `ShellExecuteExW("runas", vmlh-run.exe --vmnetcfg --state-file <vmlh-hook.json>)`；提权后的启动器按已解析的 launch state（install_dir / locale / catalog / resources / text_map）注入并启动新的虚拟网络编辑器，不重新读取默认配置或重猜语言包 |
 | `locale_hook.rs` | 修正 `vmnetcfg.exe` 的 `Msg_SetLocale` / `Locale_GetUserLanguage` |
 | `text_bridge.rs` | 按英文源文本查 `text-map.json`，在窗口文本与 GDI 绘制边界翻译；拒绝会破坏格式参数的译文 |
 | `gdi_text.rs` | `DrawTextW/Ex`、`TextOutW`、`ExtTextOutW`：只替换文本，不改调用方 RECT/字号；需要时临时选用 CJK 字体 |
+| `combo.rs` | `SendMessageW/A` 的 `CB_ADDSTRING`、`CB_INSERTSTRING` 及按文本查找/选中消息：翻译旧式 ComboBox 项文本，保持选中状态；覆盖系统 `ComboLBox` 绕过 GDI 绘制 Hook 的下拉列表 |
 | `menu.rs` | 菜单项插入与 `LoadMenuW` 时翻译，让 Windows 用中文文本计算菜单宽度 |
 | `resource.rs` | `LoadStringW/A` 返回的字符串翻译 |
 | `dialogs.rs` | `MessageBoxW` 期间禁止字体/布局修改，避免模态循环里重入 comctl32 |
 | `font_fallback.rs` | 逐控件替换 CJK 字体；配合 WH_CBT 钩子在对话框激活后处理模板文本 |
 | `font_substitute.rs` | 全局替换 `CreateFontIndirectW` 的拉丁 UI face、`GetStockObject` 的 `SYSTEM_FONT`/`DEFAULT_GUI_FONT`，以及 `VMwareStaticLink` 自建字体 |
 | `layout.rs` | 延迟布局：按真实字体测量、换行增高、移动后续控件、限制对话框尺寸 |
-| `window_registry.rs` | 发现复合（外层 #32770 + 内嵌 #32770）向导页，必要时裁剪并置底 |
+| `window_registry.rs` | 发现复合（外层 #32770 + 真正 `WS_CHILD` 内嵌 #32770）向导页，必要时裁剪并置底；拥有 owner 的顶层弹出对话框（如 DHCP 设置）不参与该修复，保留屏幕坐标与正常 Z-order |
 | `internal_hooks.rs` | 按导出名观察 `NtUserShowWindow` / `NtUserSetWindowPos` / `NtUserMoveWindow`，补齐经 win32u 直接调用的路径 |
 | `controls.rs` | 窗口创建/显示/移动后调度一次修复；不在此处同步重绘 |
 | `font_util.rs` | UTF-16、CJK 检测、字体名等公共辅助 |

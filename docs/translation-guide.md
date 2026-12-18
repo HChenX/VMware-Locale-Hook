@@ -68,6 +68,10 @@ VMware 使用 printf 风格格式参数：
 
 `vmlh check` 与 `scripts/audit.py` 比较的是“参数索引 → 类型”的映射，而不是逐字符比较。
 
+> `vmlh check` 会把当前 VMware 二进制已不再引用的旧键列为 warning。语言包为兼容旧版保留的历史
+> 条目（26H2 上为 71 条）属于预期警告，不计入漏译；是否补齐以 `vmlh check --require-coverage`
+> 的 `missing` 计数为准。`scripts/audit.py --strict` 不检查这类历史键。
+
 ## 菜单与快捷键
 
 - 英文 `&File` 对应中文 `文件(&F)`：把助记字母放进半角括号追加到词尾；
@@ -143,7 +147,13 @@ python scripts/audit.py --pack packs/zh_CN --locale zh_CN \
 
 ## 繁体中文语言包
 
-`zh_TW` 目前由官方 `zh_CN` 经 OpenCC `s2twp` 派生，再套用台湾术语表
+`zh_TW` 的历史条目由 `zh_CN` 经 OpenCC `s2twp` 派生，再套用台湾术语表
 （`scripts/convert_zh_tw.py`），状态为 `converted-official`，**不冒充人工审校**。
+针对 VMware Workstation 26H2 新增或修正的条目由人工直接撰写繁体中文，不得用 OpenCC 结果
+冒充审校；这些条目状态为 `reviewed`，并在 `note` 中注明。`convert_zh_tw.py` 会原样保留已有
+的 `reviewed` 条目，只重建其余草稿。脚本先在内存中校验全部 `reviewed` 条目的英文源文并生成完整输出，
+确认无冲突后才替换目标文件；源文不一致时保留原目标文件并中止。若某个已审校 key 在 `zh_CN` 被删除或改名，
+导致它没有出现在本次渲染结果中，脚本同样在写目标前中止并保留原目标文件；删除或改名这些人工译文必须显式复核。
 术语差异示例：虚拟机 → 虛擬機器、客户机 → 客體、数据存储 → 資料存放區、
-清单 → 詳細目錄、首选项 → 偏好設定。
+清单 → 詳細目錄、首选项 → 偏好設定；人工繁体条目还使用唯讀、唯寫、權限、連接埠、移轉、
+記錄檔、範本等台湾用语。

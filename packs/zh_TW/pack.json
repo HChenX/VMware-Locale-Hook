@@ -8,7 +8,7 @@
   ],
   "displayName": "繁體中文",
   "englishName": "Traditional Chinese",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "requires": {
     "product": "",
     "min": "17.0.0",
@@ -23,5 +23,5 @@
   "authors": [
     "VMLH contributors"
   ],
-  "notes": "Derived from the official 17.6.4 zh_CN translations with OpenCC s2twp and project terminology. Not independently reviewed; no machine translation."
+  "notes": "Legacy entries are a draft derived from zh_CN with OpenCC s2twp and project terminology. The 49 entries added or corrected for VMware Workstation 26H2 (26.5.0 build 25993741) were manually translated into Traditional Chinese and reviewed. Remaining entries are not independently reviewed; no machine translation."
 }

@@ -12,8 +12,9 @@ use std::collections::HashMap;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, MapWindowPoints};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetParent, GetWindow, GetWindowRect, IsWindowVisible, SetWindowPos, GW_CHILD,
-    GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    GetClassNameW, GetParent, GetWindow, GetWindowRect, IsChild, IsWindowVisible, SetWindowPos,
+    GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER,
 };
 
 thread_local! {
@@ -37,6 +38,17 @@ fn enter_busy() -> Option<BusyGuard> {
     Some(BusyGuard)
 }
 
+fn is_nested_dialog(parent_class: &str, is_child: bool) -> bool {
+    is_child && parent_class.eq_ignore_ascii_case("#32770")
+}
+
+/// `GetParent` returns the owner for an owned top-level popup. Only a real
+/// child window is a nested property page; an owned dialog such as DHCP
+/// Settings must keep screen coordinates and its normal Z-order.
+unsafe fn is_nested_page(parent: HWND, window: HWND) -> bool {
+    !parent.is_null() && IsChild(parent, window) != 0 && is_nested_dialog(&class_name(parent), true)
+}
+
 /// Called after a dialog is shown or created.
 pub unsafe fn discover_show(window: HWND) {
     if window.is_null() {
@@ -47,7 +59,7 @@ pub unsafe fn discover_show(window: HWND) {
         return;
     }
     let parent = GetParent(window);
-    if !parent.is_null() && class_name(parent).eq_ignore_ascii_case("#32770") {
+    if is_nested_page(parent, window) {
         fix_composite_page(parent, window);
     } else {
         TOP_SIZES.with(|sizes| {
@@ -78,7 +90,7 @@ pub unsafe fn discover_geometry(window: HWND) {
         return;
     }
     let parent = GetParent(window);
-    if !parent.is_null() && class_name(parent).eq_ignore_ascii_case("#32770") {
+    if is_nested_page(parent, window) {
         fix_composite_page(parent, window);
         return;
     }
@@ -117,6 +129,9 @@ pub unsafe fn repair_nested_pages(dialog: HWND) {
 }
 
 unsafe fn fix_composite_page(parent: HWND, page: HWND) {
+    if !is_nested_page(parent, page) {
+        return;
+    }
     let Some(_guard) = enter_busy() else {
         return;
     };
@@ -209,4 +224,16 @@ unsafe fn class_name(window: HWND) -> String {
     let mut buffer = [0u16; 128];
     let length = GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32);
     String::from_utf16_lossy(&buffer[..length.max(0) as usize])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owned_top_level_dialogs_are_not_nested_pages() {
+        assert!(!is_nested_dialog("#32770", false));
+        assert!(is_nested_dialog("#32770", true));
+        assert!(!is_nested_dialog("VMwareStaticLink", true));
+    }
 }

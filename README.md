@@ -14,7 +14,9 @@ VMware 的数字签名与自动升级。
 - **只改读取路径**：Hook `CreateFileW` / `GetFileAttributesW` / `LoadLibraryExW`，把
   `messages\<locale>\*.vmsg` 的读取重定向到合并后的语言包，不写入安装目录。
 - **覆盖二级界面**：向 `vmnetcfg.exe` 等 UI 子进程注入同一 Hook；用 VMware 内置的英文资源，
-  在 `LoadString`、`MessageBoxW`、窗口文本、菜单和 GDI 绘制边界套用文本桥。
+  在 `LoadString`、`MessageBoxW`、窗口文本、菜单、GDI 绘制边界和旧式 ComboBox 文本项
+  （如首选项 → 优先级）套用文本桥。虚拟网络编辑器点击“更改设置”触发 UAC 时，会把提权请求
+  转交给管理员令牌的 `vmlh-run.exe --vmnetcfg --state-file <vmlh-hook.json>`；管理员启动器按已解析的安装目录、locale、catalog、resources 与 text_map 拉起并注入提权后的 `vmnetcfg.exe`，不重新猜配置，翻译不会丢失。
 - **中文字形修复**：按控件替换 CJK 字体，并替换忽略 `WM_SETFONT` 的旧控件（`VMwareStaticLink`）
   所用的 `System`/stock 字体，避免方框字。
 - **布局修复**：延迟一次布局，按真实字体测量控件；超宽文本自动换行并下移后续控件，对话框限制在
@@ -22,8 +24,12 @@ VMware 的数字签名与自动升级。
 - **官方译文**：简体中文以 VMware Workstation 17.6.4 官方 `vmware.vmsg` 与官方
   `vmui-zh_CN.dll` / `vmappsdk-zh_CN.dll` 资源为准，官方缺失或英文已变更的条目人工翻译，不使用机器翻译。
 - **可校验**：`vmlh check` 校验格式参数的语义；`scripts/audit.py` 审计占位符、品牌、术语、
-  同源多译、长度与未翻译文本。两个语言包当前均为 0 error / 0 warning（`zh_TW` 仍为 OpenCC 派生，
-  未逐条人工审校）。
+  同源多译、长度与未翻译文本。两个语言包当前均为 0 error / 0 warning（`zh_TW` 历史条目仍为
+  上游 OpenCC 转换草稿；本次 26H2 新增/修正的 49 条已逐条人工审校并标记 `reviewed`）。
+- **26H2 文本补齐**：已按 VMware Workstation 26H2（26.5.0 build 25993741）的英文参考逐条人工
+  校订并补齐 32 条漏译、同步 61 条英文源文更新、修正 6 条旧译文。`zh_CN` 的 `vmware.vmsg`
+  覆盖 26H2 全部 **6868 / 6868** 条非空英文键；并已在 Windows 11 x64 + 26H2 上安装、启动验证
+  中文界面显示正常。详见 `docs/compatibility.md`。
 - **稳健降级**：语言包缺词条时显示英文；注入失败时照常启动原版 VMware 并记录原因。
 - **架构自适应**：读取 `vmware.exe` 的 PE 头，32 位 VMware 用 `vmlh-run32.exe` + `vmlh-hook32.dll`，
   64 位 VMware 用 `vmlh-run.exe` + `vmlh-hook.dll`，同一个快捷方式即可。
@@ -69,9 +75,10 @@ Hook 的配置写在 DLL 同目录的 `vmlh-hook.json`（同时写一份到用�
 
 ```powershell
 vmlh-run.exe                       # 默认语言 zh_CN，使用随附语言包
-vmlh-run.exe --locale zh_TW        # 切换到繁体中文
-vmlh-run.exe --pack <dir>          # 使用指定语言包（可重复，按顺序叠加）
-vmlh-run.exe -- <vmware 参数>      # 透传 VMware 参数，例如虚拟机配置路径
+ vmlh-run.exe --locale zh_TW        # 切换到繁体中文
+ vmlh-run.exe --pack <dir>          # 使用指定语言包（可重复，按顺序叠加）
+ vmlh-run.exe --vmnetcfg            # 启动虚拟网络编辑器（在界面内提权时继续保留 Hook）
+ vmlh-run.exe -- <vmware 参数>      # 透传 VMware 参数，例如虚拟机配置路径
 ```
 
 可选配置文件 `%LOCALAPPDATA%\VMwareLocaleHook\config.json`：
