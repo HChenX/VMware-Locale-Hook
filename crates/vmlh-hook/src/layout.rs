@@ -117,6 +117,7 @@ pub unsafe fn run_now(dialog: HWND) {
     normalize_button_rows(dialog);
     align_checkbox_columns(dialog);
     align_dropdown_groups(dialog);
+    normalize_dropdown_button_gaps(dialog);
     // A resized Static/Button can leave glyph pixels behind in the area the
     // control no longer covers.  Invalidate the whole dialog once at the end of
     // the deferred pass so those stale pixels are erased without a synchronous
@@ -865,6 +866,97 @@ unsafe fn align_dropdown_groups(dialog: HWND) {
     }
 }
 
+const CONTROL_ROW_MIN_GAP: i32 = 6;
+
+/// Return the reduced ComboBox width needed to keep a minimum gap before a
+/// command button on the same row. The ComboBox keeps its left edge (and the
+/// label gap); the right-anchored button stays in place.
+fn dropdown_width_for_button_gap(combo: RECT, button_left: i32) -> Option<i32> {
+    let width = combo.right - combo.left;
+    if width <= 0 || button_left < combo.left {
+        return None;
+    }
+    let gap = button_left - combo.right;
+    if gap >= CONTROL_ROW_MIN_GAP {
+        return None;
+    }
+    let needed = CONTROL_ROW_MIN_GAP - gap;
+    let min_width = ((width * 2) / 3).max(48).min(width);
+    let target_width = width - needed;
+    if target_width < min_width {
+        return None;
+    }
+    Some(target_width)
+}
+
+/// Restore breathing room between a wide ComboBox and the command button to
+/// its right. This is common in VMware's Virtual Network Editor after the
+/// translated button caption grows leftward while the label shifts the combo
+/// rightward.
+unsafe fn normalize_dropdown_button_gaps(dialog: HWND) {
+    let mut combos: Vec<(HWND, RECT)> = Vec::new();
+    let mut buttons: Vec<(HWND, RECT)> = Vec::new();
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if IsWindowVisible(child) != 0 {
+            let mut class_buffer = [0u16; 64];
+            let length = GetClassNameW(child, class_buffer.as_mut_ptr(), class_buffer.len() as i32);
+            let class = String::from_utf16_lossy(&class_buffer[..length.max(0) as usize])
+                .to_ascii_lowercase();
+            let style = GetWindowLongW(child, GWL_STYLE);
+            let rect = window_rect_in_parent(child, dialog);
+            if rect.right > rect.left && rect.bottom > rect.top {
+                if class.contains("combobox") {
+                    combos.push((child, rect));
+                } else if is_command_button(&class, style) {
+                    buttons.push((child, rect));
+                }
+            }
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    for (combo, rect) in combos {
+        let Some((_, button)) = buttons
+            .iter()
+            .filter(|(_, button)| {
+                button.left >= rect.left && button.top < rect.bottom && button.bottom > rect.top
+            })
+            .min_by_key(|(_, button)| button.left)
+        else {
+            continue;
+        };
+        let Some(width) = dropdown_width_for_button_gap(rect, button.left) else {
+            continue;
+        };
+        let height = rect.bottom - rect.top;
+        SetWindowPos(
+            combo,
+            std::ptr::null_mut(),
+            rect.left,
+            rect.top,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        record_applied(
+            combo,
+            RECT {
+                left: rect.left,
+                top: rect.top,
+                right: rect.left + width,
+                bottom: rect.top + height,
+            },
+        );
+    }
+    let mut child = GetWindow(dialog, GW_CHILD);
+    while !child.is_null() {
+        if !GetWindow(child, GW_CHILD).is_null() {
+            normalize_dropdown_button_gaps(child);
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+}
+
 /// Restore spacing between right-aligned command buttons after the per-control
 /// fit pass.  A button widened/clamped on the right must not slide over the
 /// "下一步"/"完成" button immediately to its left.
@@ -1282,5 +1374,13 @@ mod tests {
             ..rect(441, 600)
         };
         assert!(!are_stacked_checkboxes(file, other));
+    }
+
+    #[test]
+    fn combo_shrinks_to_keep_gap_before_right_button() {
+        let bridged_to = rect(1099, 1477);
+        assert_eq!(dropdown_width_for_button_gap(bridged_to, 1476), Some(371));
+        assert_eq!(dropdown_width_for_button_gap(rect(1099, 1470), 1476), None);
+        assert_eq!(dropdown_width_for_button_gap(rect(1099, 1140), 1125), None);
     }
 }

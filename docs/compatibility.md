@@ -103,6 +103,7 @@
   `elevate_redirect verb="runas" ... launcher=...\vmlh-run.exe` 与 `elevate_redirect_result ok=true`，
   启动器日志记录 `launch target=vmnetcfg.exe`、`hook injected into pid ...`；新的管理员窗口标题为“虚拟网络编辑器”，
   名称/类型/主机连接等控件仍为中文且可编辑。提权后的 `vmnetcfg.exe` 日志 `hook_install_ok arch=64 profile=ui installed=39 ... child=2`。
+- 虚拟网络编辑器提权界面间距复测：“已桥接至”下拉框与“自动设置”按钮修复前为 `1099..1477` 与 `1476..1567`（重叠 1px）；修复后下拉框收窄为 `1099..1472`，按钮仍为 `1476..1567`，间距 4 个逻辑像素（6 个物理像素），文字与下拉箭头完整。
 - 启动及主界面/虚拟机详情渲染期间未出现崩溃或明显布局错位。本次未逐个打开全部新增译文对应的
   对话框。
 
