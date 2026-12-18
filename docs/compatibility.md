@@ -47,8 +47,8 @@
 
 - VMware Workstation 25H2（25.0.0.24995812）：`vmware.exe` 是 **32 位**，`x64\vmware-vmx.exe` 是 64 位；运行时已验证；
 - VMware Workstation 26.0.1.25688693：`vmware.exe` 是 64 位；运行时已验证；
-- VMware Workstation 26H2（26.5.0 build 25993741，Windows x64）：已完成英文参考提取、语言目录
-  静态校对与 `vmlh build`；**Hook 运行时加载尚未在该版本实机验证**；
+- VMware Workstation 26H2（26.5.0 build 25993741，Windows 11 26300 x64）：已完成英文参考提取、
+  语言目录静态校对、`vmlh build`，并通过 Hook 运行时启动验证；
 - Windows 11 26100（x64），系统代码页 GBK。
 
 在 25H2 / 26.0.1 环境下已完成以下运行时验证（不含 26H2）：
@@ -74,6 +74,20 @@
 - 首选项反复打开/关闭、页面切换：无 COMCTL32 崩溃；
 - 长静态说明文字（如额外内存说明）自动换行，不再被右边界裁掉；
 - 新建虚拟机向导的客户机系统页：无异常转圈图标，长说明正常换行。
+
+### 26H2 实机验证（2026-12-18）
+
+在 Windows 11 26300 x64 + VMware Workstation Pro 26H2（26.5.0 build 25993741）上，使用本分支构建
+的 `VMLH-Setup-0.2.0.exe` 以当前用户安装后，通过 `vmlh-run.exe` 启动两个 x64 `vmware.exe` 进程：
+
+- 两个进程的日志均出现 `hook_install_ok arch=64 profile=ui installed=34`，
+  `redirect_create_file` 将 `messages\zh_CN\vmware.vmsg` 重定向到
+  `%LOCALAPPDATA%\VMwareLocaleHook\cache\26.5.0.25993741\zh_CN-*.vmsg`，并启用字体回退/替换；
+- 运行缓存报告 `entries=7123, applied=6939, keys=6939`；安装目录 `messages` 仍只有官方 es/fr/ja，
+  未被修改；
+- 主界面、顶部菜单、左侧“库”、虚拟机标签页、设备列表、状态与虚拟机详细信息均显示简体中文；
+- 启动及主界面/虚拟机详情渲染期间未出现崩溃或明显布局错位。本次未逐个打开全部新增译文对应的
+  对话框。
 
 ## 已知上游崩溃（与汉化无关）
 

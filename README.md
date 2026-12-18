@@ -26,7 +26,8 @@ VMware 的数字签名与自动升级。
   上游 OpenCC 转换草稿；本次 26H2 新增/修正的 49 条已逐条人工审校并标记 `reviewed`）。
 - **26H2 文本补齐**：已按 VMware Workstation 26H2（26.5.0 build 25993741）的英文参考逐条人工
   校订并补齐 32 条漏译、同步 61 条英文源文更新、修正 6 条旧译文。`zh_CN` 的 `vmware.vmsg`
-  覆盖 26H2 全部 **6868 / 6868** 条非空英文键；详见 `docs/compatibility.md`。
+  覆盖 26H2 全部 **6868 / 6868** 条非空英文键；并已在 Windows 11 x64 + 26H2 上安装、启动验证
+  中文界面显示正常。详见 `docs/compatibility.md`。
 - **稳健降级**：语言包缺词条时显示英文；注入失败时照常启动原版 VMware 并记录原因。
 - **架构自适应**：读取 `vmware.exe` 的 PE 头，32 位 VMware 用 `vmlh-run32.exe` + `vmlh-hook32.dll`，
   64 位 VMware 用 `vmlh-run.exe` + `vmlh-hook.dll`，同一个快捷方式即可。
