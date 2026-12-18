@@ -23,5 +23,5 @@
   "authors": [
     "VMLH contributors"
   ],
-  "notes": "Derived from zh_CN with OpenCC s2twp and project terminology, including the 26H2 review updates. Not independently reviewed; no machine translation."
+  "notes": "Legacy entries are a draft derived from zh_CN with OpenCC s2twp and project terminology. The 49 entries added or corrected for VMware Workstation 26H2 (26.5.0 build 25993741) were manually translated into Traditional Chinese and reviewed. Remaining entries are not independently reviewed; no machine translation."
 }

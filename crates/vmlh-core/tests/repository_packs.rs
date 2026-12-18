@@ -87,9 +87,23 @@ fn repository_packs_keep_the_reviewed_fixes() {
         get("msg.wui.proppage.sharedFolder.permission.writeOnlyAbbreviation"),
         "W"
     );
+    assert_eq!(
+        get("msg.wui.proppage.metadata.portLabel"),
+        "虚拟设备在虚拟机内部的访问端口(&P)："
+    );
 
-    let tw = Pack::load(&repository_root().join("packs").join("zh_TW")).unwrap();
-    let tw = compose(&[tw], None);
+    let tw_pack = Pack::load(&repository_root().join("packs").join("zh_TW")).unwrap();
+    for key in [
+        "msg.wui.proppage.sharedFolder.columnPermissions",
+        "msg.wui.proppage.sharedFolder.permission.readOnly",
+        "msg.wui.proppage.advanced.templateVM",
+    ] {
+        assert_eq!(
+            tw_pack.entries[key].status, "reviewed",
+            "{key} must be marked as manually reviewed"
+        );
+    }
+    let tw = compose(&[tw_pack], None);
     let get_tw = |key: &str| {
         tw.vmsg
             .get(key)
@@ -98,6 +112,18 @@ fn repository_packs_keep_the_reviewed_fixes() {
     assert_eq!(
         get_tw("msg.wui.proppage.sharedFolder.permission.readWrite"),
         "讀寫"
+    );
+    assert_eq!(
+        get_tw("msg.wui.proppage.sharedFolder.permission.readOnly"),
+        "唯讀"
+    );
+    assert_eq!(
+        get_tw("msg.wui.proppage.sharedFolder.columnPermissions"),
+        "權限"
+    );
+    assert_eq!(
+        get_tw("msg.wui.proppage.advanced.templateVM"),
+        "將此虛擬機器用作連結克隆範本(&T)"
     );
     assert!(get_tw("msg.wui.proppage.advanced.memTrim.tooltip").contains("客體"));
 }

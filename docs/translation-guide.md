@@ -147,7 +147,11 @@ python scripts/audit.py --pack packs/zh_CN --locale zh_CN \
 
 ## 繁体中文语言包
 
-`zh_TW` 目前由官方 `zh_CN` 经 OpenCC `s2twp` 派生，再套用台湾术语表
+`zh_TW` 的历史条目由 `zh_CN` 经 OpenCC `s2twp` 派生，再套用台湾术语表
 （`scripts/convert_zh_tw.py`），状态为 `converted-official`，**不冒充人工审校**。
+针对 VMware Workstation 26H2 新增或修正的条目由人工直接撰写繁体中文，不得用 OpenCC 结果
+冒充审校；这些条目状态为 `reviewed`，并在 `note` 中注明。`convert_zh_tw.py` 会原样保留已有
+的 `reviewed` 条目，只重建其余草稿。
 术语差异示例：虚拟机 → 虛擬機器、客户机 → 客體、数据存储 → 資料存放區、
-清单 → 詳細目錄、首选项 → 偏好設定。
+清单 → 詳細目錄、首选项 → 偏好設定；人工繁体条目还使用唯讀、唯寫、權限、連接埠、移轉、
+記錄檔、範本等台湾用语。

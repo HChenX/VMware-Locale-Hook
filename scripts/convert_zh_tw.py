@@ -2,10 +2,11 @@
 # -*- coding: utf-8 -*-
 """Derive a zh_TW *draft* pack from the zh_CN translations.
 
-This is a scripted conversion, not machine translation.  Entries are marked
-converted-official and must not be presented as reviewed.  Running it rewrites
-packs/zh_TW/strings/*.jsonl from scratch, so any hand review applied to the
-shipped pack is lost: use it to bootstrap a new upstream version, then review.
+This is a scripted conversion, not machine translation.  Converted entries
+are marked converted-official and must not be presented as reviewed.
+Existing entries whose status is reviewed are preserved verbatim; a reviewed
+entry whose English source no longer matches zh_CN aborts the run so it can be
+re-reviewed instead of being silently overwritten.
 """
 from __future__ import annotations
 
@@ -86,9 +87,19 @@ def main() -> int:
     source_dir = ROOT / "packs" / "zh_CN" / "strings"
     target_dir = ROOT / "packs" / "zh_TW" / "strings"
     target_dir.mkdir(parents=True, exist_ok=True)
+    preserved: dict[str, dict] = {}
+    for path in sorted(target_dir.glob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            entry = json.loads(line)
+            if entry.get("status") == "reviewed":
+                preserved[entry["key"]] = entry
     for old in target_dir.glob("*.jsonl"):
         old.unlink()
     count = 0
+    preserved_count = 0
     for path in sorted(source_dir.glob("*.jsonl")):
         records = []
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -96,6 +107,17 @@ def main() -> int:
             if not line:
                 continue
             entry = json.loads(line)
+            key = entry["key"]
+            if key in preserved:
+                manual = preserved[key]
+                if manual.get("source") != entry.get("source"):
+                    raise SystemExit(
+                        f"reviewed entry {key} has a different English source than zh_CN; "
+                        "review it before regenerating zh_TW"
+                    )
+                records.append(manual)
+                preserved_count += 1
+                continue
             target = entry.get("target", "")
             if target:
                 target = converter.convert(target)
@@ -111,7 +133,9 @@ def main() -> int:
             encoding="utf-8",
         )
         count += len(records)
-    print(f"converted {count} entries -> {target_dir}")
+    print(
+        f"converted {count} entries ({preserved_count} reviewed preserved) -> {target_dir}"
+    )
     return 0
 
 

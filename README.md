@@ -22,11 +22,11 @@ VMware 的数字签名与自动升级。
 - **官方译文**：简体中文以 VMware Workstation 17.6.4 官方 `vmware.vmsg` 与官方
   `vmui-zh_CN.dll` / `vmappsdk-zh_CN.dll` 资源为准，官方缺失或英文已变更的条目人工翻译，不使用机器翻译。
 - **可校验**：`vmlh check` 校验格式参数的语义；`scripts/audit.py` 审计占位符、品牌、术语、
-  同源多译、长度与未翻译文本。两个语言包当前均为 0 error / 0 warning（`zh_TW` 仍为 OpenCC 派生，
-  未逐条人工审校）。
-- **26H2 文本补齐**：已按 VMware Workstation 26H2（26.5.0 build 25993741）的英文参考补齐 32 条
-  漏译、同步 61 条英文源文更新并修正 6 条旧译文。`zh_CN` 的 `vmware.vmsg` 覆盖 26H2 全部
-  **6868 / 6868** 条非空英文键；详见 `docs/compatibility.md`。
+  同源多译、长度与未翻译文本。两个语言包当前均为 0 error / 0 warning（`zh_TW` 历史条目仍为
+  上游 OpenCC 转换草稿；本次 26H2 新增/修正的 49 条已逐条人工审校并标记 `reviewed`）。
+- **26H2 文本补齐**：已按 VMware Workstation 26H2（26.5.0 build 25993741）的英文参考逐条人工
+  校订并补齐 32 条漏译、同步 61 条英文源文更新、修正 6 条旧译文。`zh_CN` 的 `vmware.vmsg`
+  覆盖 26H2 全部 **6868 / 6868** 条非空英文键；详见 `docs/compatibility.md`。
 - **稳健降级**：语言包缺词条时显示英文；注入失败时照常启动原版 VMware 并记录原因。
 - **架构自适应**：读取 `vmware.exe` 的 PE 头，32 位 VMware 用 `vmlh-run32.exe` + `vmlh-hook32.dll`，
   64 位 VMware 用 `vmlh-run.exe` + `vmlh-hook.dll`，同一个快捷方式即可。
